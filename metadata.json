@@ -1,0 +1,6 @@
+{
+  "name": "ChronicTube",
+  "description": "Smart Media Downloader, Format Converter & AI Vault — 3D hard-surface command workstation with chunked downloads, social-video engine diagnostics, cloud relay validator, and Gemini AI auto-organization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
