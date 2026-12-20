@@ -1,36 +1,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertTriangle,
-  ArrowRight,
-  BookOpen,
-  Brain,
-  ClipboardPaste,
-  Cloud,
   Crown,
   Download,
-  Gauge,
-  Globe,
-  HardDrive,
-  Layers,
+  Home,
   Lock,
   Menu,
-  Play,
-  Radio,
-  Search,
-  ShieldAlert,
-  ShieldCheck,
+  PlayCircle,
+  Settings,
   X,
 } from "lucide-react";
 import type {
   AppView,
+  BookmarkSite,
   BuildProfile,
+  DownloadPreferences,
   DownloadTask,
   EngineChannel,
   EngineStatus,
   FormatOption,
   MediaItem,
   MetadataCacheEntry,
+  PlayerMediaSelection,
   ScheduledQueueItem,
 } from "./types";
 import {
@@ -39,32 +30,43 @@ import {
   INITIAL_SCHEDULED_QUEUES,
   INITIAL_TASKS,
 } from "./lib/initialState";
+import { DEFAULT_BOOKMARKS } from "./lib/bookmarks";
 import {
   computeArtifactSha256,
   computeBackoffMs,
-  formatBytes,
   planByteChunks,
   sanitizeFilename,
   selectDownloadStrategy,
 } from "./lib/chunkEngine";
-import { suggestFolderForStrategy, type DownloadModeSpec } from "./lib/downloadModes";
-import { EngineCore3D, type AccentOverride, type MetalFinish } from "./components/EngineCore3D";
-import { HardSurfaceCard } from "./components/HardSurfaceCard";
+import { suggestFolderForStrategy } from "./lib/downloadModes";
+import {
+  applyThemeToDocument,
+  DEFAULT_DOWNLOAD_PREFS,
+  DEFAULT_REPO_CONFIG,
+  DEFAULT_THEME_SETTINGS,
+  type CustomLookPack,
+  type RepoTrackerConfig,
+  type RepoUpdatePayload,
+  type ThemeSettings,
+} from "./lib/themePacks";
 import { ClipboardActionSheet } from "./components/ClipboardActionSheet";
 import { PaywallModal } from "./components/PaywallModal";
+import { HomeView } from "./components/HomeView";
 import { DownloadQueueView } from "./components/DownloadQueueView";
-import { SocialEngineView } from "./components/SocialEngineView";
-import { CloudRelayView } from "./components/CloudRelayView";
-import { AiOrganizerView } from "./components/AiOrganizerView";
+import { PlayerView } from "./components/PlayerView";
 import { VaultView } from "./components/VaultView";
-import { BlueprintView } from "./components/BlueprintView";
-import { SupportedModesSection } from "./components/SupportedModesSection";
+import { SettingsView } from "./components/SettingsView";
+import {
+  UpdatePreviewModal,
+  type UpdatePreviewTarget,
+} from "./components/UpdatePreviewModal";
 
 const STORAGE_KEY = "kinetik_workstation_v2";
 
 interface PersistedState {
   tasks: DownloadTask[];
   mediaItems: MediaItem[];
+  bookmarks: BookmarkSite[];
   engineStatus: EngineStatus;
   metadataCache: MetadataCacheEntry[];
   scheduledQueues: ScheduledQueueItem[];
@@ -73,6 +75,10 @@ interface PersistedState {
   realPin: string;
   decoyPin: string;
   autoPopupOnCopy: boolean;
+  theme: ThemeSettings;
+  downloadPrefs: DownloadPreferences;
+  customPacks: CustomLookPack[];
+  repoConfig: RepoTrackerConfig;
 }
 
 function loadState(): PersistedState {
@@ -83,6 +89,10 @@ function loadState(): PersistedState {
       return {
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : INITIAL_TASKS,
         mediaItems: Array.isArray(parsed.mediaItems) ? parsed.mediaItems : INITIAL_MEDIA_ITEMS,
+        bookmarks:
+          Array.isArray(parsed.bookmarks) && parsed.bookmarks.length > 0
+            ? parsed.bookmarks
+            : DEFAULT_BOOKMARKS,
         engineStatus: parsed.engineStatus || INITIAL_ENGINE_STATUS,
         metadataCache: Array.isArray(parsed.metadataCache) ? parsed.metadataCache : [],
         scheduledQueues: Array.isArray(parsed.scheduledQueues)
@@ -90,17 +100,28 @@ function loadState(): PersistedState {
           : INITIAL_SCHEDULED_QUEUES,
         buildProfile: parsed.buildProfile === "store" ? "store" : "direct",
         isPro: Boolean(parsed.isPro),
-        realPin: typeof parsed.realPin === "string" && /^\d{4}$/.test(parsed.realPin) ? parsed.realPin : "1234",
-        decoyPin: typeof parsed.decoyPin === "string" && /^\d{4}$/.test(parsed.decoyPin) ? parsed.decoyPin : "9999",
+        realPin:
+          typeof parsed.realPin === "string" && /^\d{4}$/.test(parsed.realPin)
+            ? parsed.realPin
+            : "1234",
+        decoyPin:
+          typeof parsed.decoyPin === "string" && /^\d{4}$/.test(parsed.decoyPin)
+            ? parsed.decoyPin
+            : "9999",
         autoPopupOnCopy: parsed.autoPopupOnCopy !== false,
+        theme: { ...DEFAULT_THEME_SETTINGS, ...(parsed.theme || {}) },
+        downloadPrefs: { ...DEFAULT_DOWNLOAD_PREFS, ...(parsed.downloadPrefs || {}) },
+        customPacks: Array.isArray(parsed.customPacks) ? parsed.customPacks : [],
+        repoConfig: { ...DEFAULT_REPO_CONFIG, ...(parsed.repoConfig || {}) },
       };
     }
   } catch {
-    // Fallback to initial defaults on corrupted storage
+    // Fallback to clean defaults on corrupted storage
   }
   return {
     tasks: INITIAL_TASKS,
     mediaItems: INITIAL_MEDIA_ITEMS,
+    bookmarks: DEFAULT_BOOKMARKS,
     engineStatus: INITIAL_ENGINE_STATUS,
     metadataCache: [],
     scheduledQueues: INITIAL_SCHEDULED_QUEUES,
@@ -109,33 +130,19 @@ function loadState(): PersistedState {
     realPin: "1234",
     decoyPin: "9999",
     autoPopupOnCopy: true,
+    theme: DEFAULT_THEME_SETTINGS,
+    downloadPrefs: DEFAULT_DOWNLOAD_PREFS,
+    customPacks: [],
+    repoConfig: DEFAULT_REPO_CONFIG,
   };
 }
 
-const NAV_ITEMS: Array<{ id: AppView; label: string; icon: typeof Gauge }> = [
-  { id: "command", label: "Command Center", icon: Gauge },
-  { id: "downloads", label: "Download Engine", icon: Download },
-  { id: "social", label: "Social Engine", icon: Globe },
-  { id: "cloud", label: "Cloud Relay", icon: Cloud },
-  { id: "ai", label: "AI Organizer", icon: Brain },
-  { id: "vault", label: "AI Vault", icon: Lock },
-  { id: "blueprint", label: "v2 Blueprint", icon: BookOpen },
-];
-
-const QUICK_TEST_LINKS = [
-  { label: "LinkedIn Post", url: "https://www.linkedin.com/posts/systems-engineering_architecture-activity-7290184321" },
-  { label: "Direct MP4", url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4" },
-  { label: "YouTube Short", url: "https://youtu.be/dQw4w9WgXcQ" },
-  { label: "TikTok Link", url: "https://vm.tiktok.com/ZMk92xSample/" },
-  { label: "SSRF Blocked", url: "http://169.254.169.254/latest/meta-data/" },
-];
-
-const ACCENT_SWATCHES: Array<{ id: AccentOverride; color: string; label: string }> = [
-  { id: "auto", color: "#4e6485", label: "Auto" },
-  { id: "cyan", color: "#00e5ff", label: "Cyan" },
-  { id: "emerald", color: "#10f0a0", label: "Emerald" },
-  { id: "amber", color: "#ffaa00", label: "Amber" },
-  { id: "crimson", color: "#ff3b5c", label: "Crimson" },
+const NAV_ITEMS: Array<{ id: AppView; label: string; icon: typeof Home }> = [
+  { id: "home", label: "Home", icon: Home },
+  { id: "downloads", label: "Downloads", icon: Download },
+  { id: "player", label: "Player", icon: PlayCircle },
+  { id: "vault", label: "Vault", icon: Lock },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 function extractFirstUrl(text: string): string | null {
@@ -145,34 +152,34 @@ function extractFirstUrl(text: string): string | null {
 
 export default function App() {
   const [persisted, setPersisted] = useState<PersistedState>(() => loadState());
-  const [view, setView] = useState<AppView>("command");
+  const [view, setView] = useState<AppView>("home");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // 3D Hard-Surface Viewport Shader & Inspection Controls
-  const [metalFinish, setMetalFinish] = useState<MetalFinish>("obsidian");
-  const [accentOverride, setAccentOverride] = useState<AccentOverride>("auto");
-  const [explodedView, setExplodedView] = useState(false);
-
-  // Speed tier preset synced to 3D core conduit nodes
   const [threadPreset, setThreadPreset] = useState<number>(persisted.isPro ? 16 : 4);
   const [speedHistory, setSpeedHistory] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
-  // Command Center Smart Clipboard Probe state
-  const [urlInput, setUrlInput] = useState("");
   const [probing, setProbing] = useState(false);
   const [probeError, setProbeError] = useState<string | null>(null);
   const [activeSheetEntry, setActiveSheetEntry] = useState<MetadataCacheEntry | null>(null);
-  const [cloudSeedUrl, setCloudSeedUrl] = useState("");
+  const [playerMedia, setPlayerMedia] = useState<PlayerMediaSelection | null>(null);
   const [paywallOpen, setPaywallOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const probeInputRef = useRef<HTMLInputElement>(null);
+  const [repoPayload, setRepoPayload] = useState<RepoUpdatePayload | null>(null);
+  const [repoLoading, setRepoLoading] = useState(false);
+  const [updatePreview, setUpdatePreview] = useState<UpdatePreviewTarget | null>(null);
+
   const lastAutoSeenUrlRef = useRef<string>("");
+  const lastAutoPreviewKeyRef = useRef<string>("");
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 3200);
+    setTimeout(() => setToastMessage((cur) => (cur === msg ? null : cur)), 3000);
   }, []);
+
+  useEffect(() => {
+    applyThemeToDocument(persisted.theme);
+  }, [persisted.theme]);
 
   useEffect(() => {
     try {
@@ -182,6 +189,88 @@ export default function App() {
     }
   }, [persisted]);
 
+  const checkRepoUpdates = useCallback(
+    async (force = false, silent = false) => {
+      const { owner, repo, branch, autoPreview, installedVersionLabel, installedCommitSha } =
+        persisted.repoConfig;
+      if (!owner || !repo) return;
+
+      setRepoLoading(true);
+      try {
+        const qs = new URLSearchParams({
+          owner,
+          repo,
+          ...(branch ? { branch } : {}),
+          ...(force ? { refresh: "1" } : {}),
+        });
+        const res = await fetch(`/api/repo/updates?${qs.toString()}`);
+        const data = (await res.json()) as RepoUpdatePayload;
+        setRepoPayload(data);
+        setPersisted((prev) => ({
+          ...prev,
+          repoConfig: { ...prev.repoConfig, lastCheckedAt: Date.now() },
+        }));
+
+        if (data.ok && autoPreview) {
+          const releaseKey = data.latestRelease?.tagName
+            ? `rel:${data.latestRelease.tagName}`
+            : null;
+          const commitKey = data.latestCommit?.sha ? `sha:${data.latestCommit.sha}` : null;
+          const isNewRelease =
+            data.latestRelease && data.latestRelease.tagName !== installedVersionLabel;
+          const isNewCommit =
+            !isNewRelease &&
+            data.latestCommit &&
+            installedCommitSha !== null &&
+            data.latestCommit.sha !== installedCommitSha;
+
+          if (isNewRelease && releaseKey && lastAutoPreviewKeyRef.current !== releaseKey) {
+            lastAutoPreviewKeyRef.current = releaseKey;
+            setUpdatePreview({
+              kind: "release",
+              repoFullName: data.fullName || `${owner}/${repo}`,
+              installedVersion: installedVersionLabel,
+              installedSha: installedCommitSha,
+              release: data.latestRelease || undefined,
+            });
+          } else if (isNewCommit && commitKey && lastAutoPreviewKeyRef.current !== commitKey) {
+            lastAutoPreviewKeyRef.current = commitKey;
+            setUpdatePreview({
+              kind: "commit",
+              repoFullName: data.fullName || `${owner}/${repo}`,
+              installedVersion: installedVersionLabel,
+              installedSha: installedCommitSha,
+              commit: data.latestCommit || undefined,
+            });
+          } else if (!silent && data.ok) {
+            showToast(`Synced ${data.fullName} (${data.activeBranch}).`);
+          }
+        } else if (!silent && !data.ok) {
+          showToast(data.error || "Could not check repository updates.");
+        }
+      } catch {
+        if (!silent) showToast("Network error checking GitHub repository.");
+      } finally {
+        setRepoLoading(false);
+      }
+    },
+    [persisted.repoConfig, showToast]
+  );
+
+  useEffect(() => {
+    if (!persisted.repoConfig.autoCheck) return;
+    checkRepoUpdates(false, true);
+    const intervalMs = Math.max(5, persisted.repoConfig.checkIntervalMinutes) * 60 * 1000;
+    const id = window.setInterval(() => checkRepoUpdates(false, true), intervalMs);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    persisted.repoConfig.autoCheck,
+    persisted.repoConfig.checkIntervalMinutes,
+    persisted.repoConfig.owner,
+    persisted.repoConfig.repo,
+  ]);
+
   const socialEngineEnabled = persisted.buildProfile === "direct";
   const effectiveThreadCeiling = persisted.isPro ? threadPreset : Math.min(4, threadPreset);
 
@@ -190,37 +279,16 @@ export default function App() {
     [persisted.tasks]
   );
 
-  const aggregateSpeed = useMemo(
-    () => activeDownloads.reduce((sum, t) => sum + t.speedBytesPerSec, 0),
-    [activeDownloads]
+  const repoHasUpdate = Boolean(
+    repoPayload?.ok &&
+      ((repoPayload.latestRelease?.tagName &&
+        repoPayload.latestRelease.tagName !== persisted.repoConfig.installedVersionLabel) ||
+        (repoPayload.latestCommit?.sha &&
+          persisted.repoConfig.installedCommitSha &&
+          repoPayload.latestCommit.sha !== persisted.repoConfig.installedCommitSha))
   );
 
-  const engineAgeDays = useMemo(
-    () =>
-      Math.max(
-        0,
-        Math.floor(
-          (Date.now() - new Date(persisted.engineStatus.installedAt).getTime()) /
-            (24 * 60 * 60 * 1000)
-        )
-      ),
-    [persisted.engineStatus.installedAt]
-  );
-
-  const isEngineStale = socialEngineEnabled && engineAgeDays > 14;
-
-  const coreMode = useMemo(() => {
-    if (persisted.tasks.some((t) => t.status === "failed")) return "alert" as const;
-    if (persisted.isPro && effectiveThreadCeiling >= 16 && activeDownloads.length > 0) return "turbo" as const;
-    if (activeDownloads.length > 0) return "nominal" as const;
-    if (isEngineStale) return "stale" as const;
-    if (persisted.tasks.some((t) => t.status === "completed") && persisted.tasks.every((t) => t.status !== "downloading")) {
-      return "complete" as const;
-    }
-    return "nominal" as const;
-  }, [persisted.tasks, persisted.isPro, effectiveThreadCeiling, activeDownloads.length, isEngineStale]);
-
-  // Real-time download progress tick + throughput sparkline + SHA-256 verification on finish
+  // Download progress tick & optional SHA-256 verification
   useEffect(() => {
     if (activeDownloads.length === 0) {
       setSpeedHistory((prev) => (prev[prev.length - 1] === 0 ? prev : [...prev.slice(1), 0]));
@@ -249,7 +317,10 @@ export default function App() {
             if (c.downloadedBytes >= len) {
               return { ...c, downloadedBytes: len, status: "done" as const };
             }
-            const nextDl = Math.min(len, c.downloadedBytes + Math.floor(perActiveChunk * (0.72 + Math.random() * 0.56)));
+            const nextDl = Math.min(
+              len,
+              c.downloadedBytes + Math.floor(perActiveChunk * (0.72 + Math.random() * 0.56))
+            );
             return {
               ...c,
               downloadedBytes: nextDl,
@@ -262,11 +333,23 @@ export default function App() {
           const finished = remaining === 0;
 
           if (finished) {
-            completedForHash.push({ id: task.id, seed: `${task.canonicalUrl}:${task.totalBytes}:${task.id}` });
+            if (prev.downloadPrefs.autoVerifyChecksum) {
+              completedForHash.push({
+                id: task.id,
+                seed: `${task.canonicalUrl}:${task.totalBytes}:${task.id}`,
+              });
+            }
             newlyCompleted.push({
               id: `media-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
               title: task.title,
-              filename: sanitizeFilename(task.title, task.mimeType.includes("audio") ? "m4a" : task.mimeType.includes("pdf") ? "pdf" : "mp4"),
+              filename: sanitizeFilename(
+                task.title,
+                task.mimeType.includes("audio")
+                  ? "m4a"
+                  : task.mimeType.includes("pdf")
+                    ? "pdf"
+                    : "mp4"
+              ),
               sourceUrl: task.canonicalUrl,
               sourceType: task.sourceType,
               sizeBytes: task.totalBytes,
@@ -275,9 +358,11 @@ export default function App() {
               aiCategory: null,
               tags: ["downloaded", task.modeId || task.sourceType],
               summary: [
-                "Completed transfer and verified contiguous byte-range integrity.",
-                "SHA-256 artifact checksum generated automatically on completion.",
-                `Saved to ${task.smartFolder || "Downloads/"} via ${task.strategy} (${task.threads}T).`,
+                "Transfer completed successfully.",
+                prev.downloadPrefs.autoVerifyChecksum
+                  ? "SHA-256 checksum generated on completion."
+                  : "Saved directly to local library.",
+                `Destination: ${task.smartFolder || prev.downloadPrefs.defaultSaveFolder}`,
               ],
               transcript: "",
               vaultLocked: false,
@@ -299,7 +384,8 @@ export default function App() {
         return {
           ...prev,
           tasks: updatedTasks,
-          mediaItems: newlyCompleted.length > 0 ? [...newlyCompleted, ...prev.mediaItems] : prev.mediaItems,
+          mediaItems:
+            newlyCompleted.length > 0 ? [...newlyCompleted, ...prev.mediaItems] : prev.mediaItems,
         };
       });
 
@@ -309,9 +395,7 @@ export default function App() {
         const hash = await computeArtifactSha256(item.seed);
         setPersisted((prev) => ({
           ...prev,
-          tasks: prev.tasks.map((t) =>
-            t.id === item.id ? { ...t, sha256Checksum: hash } : t
-          ),
+          tasks: prev.tasks.map((t) => (t.id === item.id ? { ...t, sha256Checksum: hash } : t)),
         }));
       });
     }, 350);
@@ -319,18 +403,15 @@ export default function App() {
     return () => clearInterval(timer);
   }, [activeDownloads.length]);
 
-  // Smart Clipboard URL Probe (hits real Express /api/probe with 30-min cache)
   const runProbe = useCallback(
-    async (rawUrl?: string, sourceLabel?: string) => {
-      const target = (rawUrl ?? urlInput).trim();
+    async (rawUrl: string, sourceLabel?: string) => {
+      const target = rawUrl.trim();
       if (!target) {
-        setProbeError("Enter or paste a URL to pre-fetch metadata.");
+        setProbeError("Enter or paste a URL to inspect download options.");
         return;
       }
-      setUrlInput(target);
       setProbeError(null);
 
-      // Check 30-min MetadataCache first
       const cached = persisted.metadataCache.find(
         (c) =>
           (c.inputUrl === target || c.canonicalUrl === target) &&
@@ -338,7 +419,7 @@ export default function App() {
       );
       if (cached) {
         setActiveSheetEntry(cached);
-        showToast(sourceLabel ? `${sourceLabel} — download options ready.` : "Loaded from 30-min cache.");
+        if (sourceLabel) showToast(`${sourceLabel} — options ready.`);
         return;
       }
 
@@ -357,22 +438,20 @@ export default function App() {
         const entry = data as MetadataCacheEntry;
         setPersisted((prev) => ({
           ...prev,
-          metadataCache: [entry, ...prev.metadataCache.filter((c) => c.videoId !== entry.videoId)].slice(0, 14),
+          metadataCache: [entry, ...prev.metadataCache.filter((c) => c.videoId !== entry.videoId)],
         }));
         setActiveSheetEntry(entry);
-        if (sourceLabel) {
-          showToast(`${sourceLabel} — ${entry.platform} options ready.`);
-        }
+        if (sourceLabel) showToast(`${sourceLabel} — ${entry.platform} options ready.`);
       } catch {
         setProbeError("Unable to reach server probe endpoint.");
       } finally {
         setProbing(false);
       }
     },
-    [urlInput, persisted.metadataCache, showToast]
+    [persisted.metadataCache, showToast]
   );
 
-  // Auto-Popup Download Options when user copies or pastes a link anywhere in the app
+  // Auto-popup download options when user copies/pastes a URL anywhere
   useEffect(() => {
     if (!persisted.autoPopupOnCopy) return;
 
@@ -419,31 +498,20 @@ export default function App() {
     };
   }, [persisted.autoPopupOnCopy, runProbe]);
 
-  const handlePasteClipboard = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text && text.trim()) {
-        const detected = extractFirstUrl(text.trim()) || text.trim();
-        lastAutoSeenUrlRef.current = detected;
-        runProbe(detected, "Clipboard read");
-      } else {
-        showToast("Clipboard is empty.");
+  const handleStartDownload = (
+    entry: MetadataCacheEntry,
+    format: FormatOption,
+    requestedThreads: number
+  ) => {
+    if (persisted.downloadPrefs.skipDuplicates) {
+      const dup = persisted.tasks.find(
+        (t) => t.canonicalUrl === entry.canonicalUrl && t.status !== "failed"
+      );
+      if (dup) {
+        showToast(`Already in queue: "${dup.title}" (${dup.status}).`);
+        setView("downloads");
+        return;
       }
-    } catch {
-      showToast("Clipboard permission unavailable — paste directly into the field.");
-      probeInputRef.current?.focus();
-    }
-  };
-
-  const handleStartDownload = (entry: MetadataCacheEntry, format: FormatOption, requestedThreads: number) => {
-    // Smart Duplicate Guard
-    const dup = persisted.tasks.find(
-      (t) => t.canonicalUrl === entry.canonicalUrl && t.status !== "failed"
-    );
-    if (dup) {
-      showToast(`Already in queue: "${dup.title}" (${dup.status}).`);
-      setView("downloads");
-      return;
     }
 
     const estBytes = entry.totalBytes ?? Math.round(Math.max(4, format.estimatedMb) * 1024 * 1024);
@@ -452,7 +520,8 @@ export default function App() {
       acceptRanges: entry.acceptRanges || estBytes >= 20 * 1024 * 1024,
       sourceType: entry.sourceType,
     });
-    const threads = strategy === "single-stream" ? 1 : Math.max(effectiveThreadCeiling, requestedThreads);
+    const threads =
+      strategy === "single-stream" ? 1 : Math.max(effectiveThreadCeiling, requestedThreads);
     const effectiveThreads = persisted.isPro ? threads : Math.min(4, threads);
     const chunks = planByteChunks(estBytes, effectiveThreads).map((c) => ({
       ...c,
@@ -484,9 +553,11 @@ export default function App() {
       errorMessage: null,
       retryCount: 0,
       priority: "normal",
-      wifiOnly: false,
+      wifiOnly: persisted.downloadPrefs.wifiOnlyScheduled,
       modeId: entry.modeId,
-      smartFolder: suggestFolderForStrategy(strategy, entry.modeId),
+      smartFolder: persisted.downloadPrefs.smartSubfolders
+        ? suggestFolderForStrategy(strategy, entry.modeId)
+        : persisted.downloadPrefs.defaultSaveFolder,
       createdAt: Date.now(),
       completedAt: null,
     };
@@ -496,7 +567,7 @@ export default function App() {
       tasks: [task, ...prev.tasks],
     }));
     setView("downloads");
-    showToast(`Started ${entry.title} → ${task.smartFolder} (${effectiveThreads}T).`);
+    showToast(`Queued ${entry.title}.`);
   };
 
   const handleTogglePause = (id: string) => {
@@ -518,50 +589,12 @@ export default function App() {
     }));
   };
 
-  const handleStartAll = () => {
-    setPersisted((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.status === "paused" || t.status === "queued"
-          ? {
-              ...t,
-              status: "downloading",
-              chunks: t.chunks.map((c) => (c.status === "done" ? c : { ...c, status: "active" })),
-            }
-          : t
-      ),
-    }));
-  };
-
-  const handlePauseAll = () => {
-    setPersisted((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.status === "downloading"
-          ? {
-              ...t,
-              status: "paused",
-              speedBytesPerSec: 0,
-              chunks: t.chunks.map((c) => (c.status === "done" ? c : { ...c, status: "paused" })),
-            }
-          : t
-      ),
-    }));
-  };
-
-  const handleClearCompleted = () => {
-    setPersisted((prev) => ({
-      ...prev,
-      tasks: prev.tasks.filter((t) => t.status !== "completed"),
-    }));
-    showToast("Cleared completed transfers from queue.");
-  };
-
   const handleSimulateDrop = (id: string) => {
     const task = persisted.tasks.find((t) => t.id === id);
     if (!task) return;
+    const maxRetries = Math.max(1, persisted.downloadPrefs.autoRetryCount || 3);
     const nextRetry = task.retryCount + 1;
-    if (nextRetry > 3) {
+    if (nextRetry > maxRetries) {
       setPersisted((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
@@ -570,9 +603,9 @@ export default function App() {
                 ...t,
                 status: "failed",
                 speedBytesPerSec: 0,
-                retryCount: 3,
+                retryCount: maxRetries,
                 errorCode: "NETWORK",
-                errorMessage: "Max 3 exponential back-off retries reached. Check connection or update engine.",
+                errorMessage: `Max ${maxRetries} retries reached. Check connection or retry manually.`,
               }
             : t
         ),
@@ -591,7 +624,7 @@ export default function App() {
               speedBytesPerSec: 0,
               retryCount: nextRetry,
               errorCode: "NETWORK",
-              errorMessage: `Network drop detected — backing off ${delayMs}ms before retry ${nextRetry}/3 from saved chunk offsets.`,
+              errorMessage: `Connection interrupted — retrying ${nextRetry}/${maxRetries} in ${delayMs}ms.`,
             }
           : t
       ),
@@ -609,17 +642,6 @@ export default function App() {
     }, delayMs);
   };
 
-  const handleRetryTask = (id: string) => {
-    setPersisted((prev) => ({
-      ...prev,
-      tasks: prev.tasks.map((t) =>
-        t.id === id
-          ? { ...t, status: "downloading", retryCount: 0, errorCode: null, errorMessage: null }
-          : t
-      ),
-    }));
-  };
-
   const handleUpdateEngine = async (channel: EngineChannel) => {
     const res = await fetch("/api/engine/status");
     const info = await res.json();
@@ -634,62 +656,98 @@ export default function App() {
         lastCheck: Date.now(),
       },
     }));
-    showToast(`Engine updated to yt-dlp ${version} (${channel}).`);
+    showToast(`Extractor engine updated to ${version} (${channel}).`);
   };
 
-  const handleModeCopyPopup = (mode: DownloadModeSpec) => {
-    lastAutoSeenUrlRef.current = mode.sampleUrl;
-    runProbe(mode.sampleUrl, `Copied ${mode.shortLabel} link`);
+  const handleApplyLookPack = (pack: CustomLookPack) => {
+    setPersisted((prev) => ({
+      ...prev,
+      theme: {
+        ...prev.theme,
+        accentHex: pack.accentHex,
+        accentName: pack.accentName,
+        surfaceTone: pack.surfaceTone,
+        showGrid: pack.showGrid,
+        cornerStyle: pack.cornerStyle,
+        activePackId: pack.id,
+      },
+    }));
+    showToast(`Applied "${pack.name}".`);
   };
 
-  const currentNavLabel = NAV_ITEMS.find((n) => n.id === view)?.label ?? "Command Center";
+  const handleSaveCustomPack = (name: string, tagline: string) => {
+    const newPack: CustomLookPack = {
+      id: `pack-${Date.now()}`,
+      name,
+      tagline,
+      accentHex: persisted.theme.accentHex,
+      accentName: persisted.theme.accentName,
+      surfaceTone: persisted.theme.surfaceTone,
+      showGrid: persisted.theme.showGrid,
+      cornerStyle: persisted.theme.cornerStyle,
+      swatchColors: [
+        persisted.theme.surfaceTone === "obsidian" ? "#0b0d11" : "#151922",
+        "#2b3240",
+        persisted.theme.accentHex,
+      ],
+    };
+    setPersisted((prev) => ({
+      ...prev,
+      customPacks: [...prev.customPacks, newPack],
+      theme: { ...prev.theme, activePackId: newPack.id },
+    }));
+    showToast(`Saved "${name}".`);
+  };
+
+  const currentNavLabel = NAV_ITEMS.find((n) => n.id === view)?.label ?? "Home";
 
   return (
-    <div className="min-h-screen flex bg-[#07090d] text-[#edf2fa] precision-grid-bg">
-      {/* Desktop Hard-Surface Sidebar Rail */}
-      <aside className="hidden lg:flex w-[248px] shrink-0 flex-col border-r border-[#1a2230] bg-[#0a0d13]">
-        <div className="h-16 px-6 flex items-center gap-2.5 border-b border-[#18202c]">
-          <div className="w-6 h-6 rounded-md bg-gradient-to-br from-[#00e5ff] to-[#007c91] flex items-center justify-center shadow-[0_0_16px_rgba(0,229,255,0.45)]">
-            <div className="w-2.5 h-2.5 rotate-45 bg-[#041016]" />
+    <div className="min-h-screen flex text-[#f1f5f9] precision-grid-bg">
+      {/* Desktop Matte Sidebar */}
+      <aside className="hidden lg:flex w-[236px] shrink-0 flex-col border-r border-[var(--border-bezel)] bg-[var(--surface-chassis)]">
+        <div className="h-16 px-5 flex items-center gap-2.5 border-b border-[var(--border-subtle)]">
+          <div
+            className="w-6 h-6 rounded-md flex items-center justify-center shrink-0"
+            style={{ backgroundColor: "var(--accent-primary)" }}
+          >
+            <div className="w-2.5 h-2.5 rotate-45 bg-white" />
           </div>
-          <span className="font-display text-lg font-bold tracking-tight text-[#edf2fa] whitespace-nowrap">
+          <span className="font-display text-lg font-semibold tracking-tight text-[#f1f5f9] whitespace-nowrap">
             ChronicTube
           </span>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="flex-1 p-3 space-y-0.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = view === item.id;
             const badgeText =
               item.id === "downloads" && activeDownloads.length > 0
                 ? String(activeDownloads.length)
-                : item.id === "social" && isEngineStale
-                  ? "!"
+                : item.id === "settings" && repoHasUpdate
+                  ? "New"
                   : null;
             return (
               <button
                 key={item.id}
                 onClick={() => setView(item.id)}
-                className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
-                  active ? "text-[#edf2fa]" : "text-[#8b99b0] hover:text-[#edf2fa] hover:bg-white/[0.03]"
+                className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? "bg-[#1a212e] text-[#f1f5f9]"
+                    : "text-[#9aa4b2] hover:text-[#f1f5f9] hover:bg-white/[0.03]"
                 }`}
               >
-                {active && (
-                  <motion.div
-                    layoutId="activeNavRail"
-                    transition={{ type: "spring", stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-lg bg-[#141c28] border border-[#243247] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                <span className="flex items-center gap-2.5">
+                  <Icon
+                    className="w-4 h-4 shrink-0"
+                    style={active ? { color: "var(--accent-primary)" } : { color: "#667085" }}
                   />
-                )}
-                <span className="relative z-10 flex items-center gap-2.5">
-                  <Icon className={`w-4 h-4 ${active ? "text-[#00e5ff]" : "text-[#69778f]"}`} />
                   <span>{item.label}</span>
                 </span>
                 {badgeText && (
                   <span
-                    className={`relative z-10 font-mono-tech text-[11px] font-semibold ${
-                      badgeText === "!" ? "text-[#ffaa00]" : "text-[#00e5ff]"
+                    className={`font-mono-tech text-[11px] font-medium ${
+                      badgeText === "New" ? "text-[#10b981]" : "text-[#9aa4b2]"
                     }`}
                   >
                     {badgeText}
@@ -700,32 +758,15 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-[#18202c] space-y-2.5">
-          <div className="recessed-well rounded-lg p-1 grid grid-cols-2 gap-1">
-            {(["direct", "store"] as const).map((profile) => (
-              <button
-                key={profile}
-                onClick={() => setPersisted((prev) => ({ ...prev, buildProfile: profile }))}
-                className={`py-1.5 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  persisted.buildProfile === profile
-                    ? "bg-[#1a2434] text-[#edf2fa] border border-[#2d3e57]"
-                    : "text-[#69778f] hover:text-[#c7d3e3]"
-                }`}
-              >
-                {profile === "direct" ? "Direct Build" : "Store Build"}
-              </button>
-            ))}
-          </div>
-
+        <div className="p-3 border-t border-[var(--border-subtle)]">
           <button
             onClick={() => setPaywallOpen(true)}
-            className="w-full machined-button-secondary px-3 py-2.5 rounded-lg text-xs font-medium flex items-center justify-between gap-2 whitespace-nowrap"
+            className="w-full machined-button-secondary px-3 py-2 rounded-md text-xs font-medium flex items-center justify-between gap-2 whitespace-nowrap"
           >
             <span className="flex items-center gap-2">
-              <Crown className={`w-3.5 h-3.5 ${persisted.isPro ? "text-[#ffaa00]" : "text-[#9aa7bd]"}`} />
-              <span>{persisted.isPro ? "Pro Tier Active" : "Upgrade to Pro"}</span>
+              <Crown className={`w-3.5 h-3.5 ${persisted.isPro ? "text-[#f59e0b]" : "text-[#9aa4b2]"}`} />
+              <span>{persisted.isPro ? "Pro Active" : "ChronicTube Pro"}</span>
             </span>
-            <ArrowRight className="w-3.5 h-3.5 text-[#69778f]" />
           </button>
         </div>
       </aside>
@@ -739,26 +780,26 @@ export default function App() {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setMobileMenuOpen(false)}
-              className="absolute inset-0 bg-black/75"
+              className="absolute inset-0 bg-black/70"
             />
             <motion.div
-              initial={{ x: -260 }}
+              initial={{ x: -250 }}
               animate={{ x: 0 }}
-              exit={{ x: -260 }}
-              transition={{ type: "spring", stiffness: 360, damping: 34 }}
-              className="relative z-10 w-[260px] h-full bg-[#0a0d13] border-r border-[#1f2836] flex flex-col p-3"
+              exit={{ x: -250 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 w-[250px] h-full bg-[var(--surface-chassis)] border-r border-[var(--border-bezel)] flex flex-col p-3"
             >
-              <div className="flex items-center justify-between px-3 py-3 border-b border-[#18202c]">
-                <span className="font-display text-lg font-bold">ChronicTube</span>
+              <div className="flex items-center justify-between px-3 py-3 border-b border-[var(--border-subtle)]">
+                <span className="font-display text-lg font-semibold">ChronicTube</span>
                 <button
                   onClick={() => setMobileMenuOpen(false)}
-                  className="p-1.5 text-[#9aa7bd]"
+                  className="p-1.5 text-[#9aa4b2]"
                   aria-label="Close navigation"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <div className="mt-3 space-y-1 flex-1">
+              <div className="mt-3 space-y-0.5 flex-1">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const active = view === item.id;
@@ -769,8 +810,8 @@ export default function App() {
                         setView(item.id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm ${
-                        active ? "bg-[#151e2c] text-[#00e5ff]" : "text-[#9aa7bd]"
+                      className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-sm ${
+                        active ? "bg-[#1a212e] text-[#f1f5f9]" : "text-[#9aa4b2]"
                       }`}
                     >
                       <Icon className="w-4 h-4" />
@@ -784,373 +825,95 @@ export default function App() {
                   setMobileMenuOpen(false);
                   setPaywallOpen(true);
                 }}
-                className="machined-button-primary py-2.5 rounded-lg text-xs font-semibold"
+                className="machined-button-secondary py-2 rounded-md text-xs font-medium"
               >
-                {persisted.isPro ? "Manage Pro Tier" : "Upgrade to Pro"}
+                {persisted.isPro ? "Manage Pro" : "ChronicTube Pro"}
               </button>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
 
-      {/* Main Content Shell */}
+      {/* Main Shell */}
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 px-4 sm:px-8 border-b border-[#18202c] bg-[#080b10]/95 flex items-center justify-between gap-4 sticky top-0 z-30">
+        <header className="h-16 px-4 sm:px-8 border-b border-[var(--border-subtle)] bg-[var(--canvas-bg)] flex items-center justify-between gap-4 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open menu"
-              className="lg:hidden p-2 rounded-lg machined-button-secondary"
+              className="lg:hidden p-2 rounded-md machined-button-secondary"
             >
               <Menu className="w-4 h-4" />
             </button>
             <div className="flex items-center gap-2 text-sm truncate">
-              <span className="text-[#69778f] hidden sm:inline">ChronicTube</span>
-              <span className="text-[#3b4b63] hidden sm:inline">/</span>
-              <span className="font-medium text-[#edf2fa] truncate">{currentNavLabel}</span>
+              <span className="text-[#667085] hidden sm:inline">ChronicTube</span>
+              <span className="text-[#334155] hidden sm:inline">/</span>
+              <span className="font-medium text-[#f1f5f9] truncate">{currentNavLabel}</span>
             </div>
           </div>
 
           <button
-            onClick={() => {
-              setView("command");
-              setTimeout(() => probeInputRef.current?.focus(), 120);
-            }}
-            className="machined-button-primary px-4 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            onClick={() => setView("downloads")}
+            className="machined-button-primary px-4 py-2 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>New Download</span>
+            <span>
+              Downloads{activeDownloads.length > 0 ? ` (${activeDownloads.length})` : ""}
+            </span>
           </button>
         </header>
 
-        <main className="flex-1 px-4 sm:px-8 py-6 sm:py-8 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-8 py-6 sm:py-8 max-w-[1280px] w-full mx-auto">
           <AnimatePresence mode="wait">
             <motion.div
               key={view}
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             >
-              {view === "command" && (
-                <div className="space-y-7">
-                  {/* Balanced 2-Column Hero Split with Live 3D Hard-Surface Engine Core */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                    <HardSurfaceCard
-                      tilt={false}
-                      className="lg:col-span-6 p-6 sm:p-8 flex flex-col justify-between"
-                    >
-                      <div>
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-tech">
-                          <span className="text-[#00e5ff]">
-                            {socialEngineEnabled
-                              ? "Direct Build · 10 Modes Active"
-                              : "Store Build · Direct Links & Cloud"}
-                          </span>
-
-                          <button
-                            onClick={() =>
-                              setPersisted((prev) => ({
-                                ...prev,
-                                autoPopupOnCopy: !prev.autoPopupOnCopy,
-                              }))
-                            }
-                            className={`px-2.5 py-1 rounded-md border transition-colors whitespace-nowrap ${
-                              persisted.autoPopupOnCopy
-                                ? "border-[#10f0a0]/50 bg-[#10f0a0]/10 text-[#10f0a0]"
-                                : "border-[#2a364a] bg-[#0b0f16] text-[#69778f]"
-                            }`}
-                          >
-                            Auto-Popup on Copy: {persisted.autoPopupOnCopy ? "On" : "Off"}
-                          </button>
-                        </div>
-
-                        <h1 className="mt-3 text-3xl sm:text-4xl font-semibold text-[#edf2fa] leading-[1.12] [text-wrap:balance]">
-                          Smart media pipeline with 3D engine control
-                        </h1>
-                        <p className="mt-3 text-sm sm:text-[15px] text-[#9aa7bd] leading-relaxed max-w-xl">
-                          Copy any link from LinkedIn, YouTube, TikTok, GitHub, or direct HTTP to pop up instant format options, route chunks across 1–16 threads, and auto-organize with Gemini AI.
-                        </p>
-                      </div>
-
-                      <div className="mt-7 space-y-3">
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <div className="relative flex-1">
-                            <Search className="w-4 h-4 text-[#69778f] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                            <input
-                              ref={probeInputRef}
-                              type="text"
-                              value={urlInput}
-                              onChange={(e) => {
-                                setUrlInput(e.target.value);
-                                setProbeError(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") runProbe();
-                              }}
-                              placeholder="Paste LinkedIn, MP4, YouTube, TikTok, or RSS link..."
-                              className="w-full recessed-well rounded-lg pl-10 pr-3.5 py-3 text-xs sm:text-sm font-mono-tech text-[#edf2fa] placeholder:text-[#55647c] focus:outline-none focus:ring-1 focus:ring-[#00e5ff]/70"
-                            />
-                          </div>
-                          <div className="flex gap-2 shrink-0">
-                            <button
-                              onClick={handlePasteClipboard}
-                              title="Read clipboard"
-                              className="machined-button-secondary px-3.5 py-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <ClipboardPaste className="w-4 h-4" />
-                              <span className="hidden sm:inline">Paste</span>
-                            </button>
-                            <button
-                              disabled={probing}
-                              onClick={() => runProbe()}
-                              className="machined-button-primary px-5 py-3 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap disabled:opacity-50"
-                            >
-                              {probing ? "Probing..." : "Inspect"}
-                            </button>
-                          </div>
-                        </div>
-
-                        {probeError && (
-                          <div className="rounded-lg border border-[#ff3b5c]/40 bg-[#ff3b5c]/10 px-3.5 py-2.5 flex items-center gap-2 text-xs text-[#ff9bb0]">
-                            <ShieldAlert className="w-4 h-4 shrink-0 text-[#ff3b5c]" />
-                            <span>{probeError}</span>
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
-                          <span className="text-xs text-[#69778f]">Quick pop:</span>
-                          {QUICK_TEST_LINKS.map((preset) => (
-                            <button
-                              key={preset.label}
-                              onClick={() => runProbe(preset.url, preset.label)}
-                              className="text-xs text-[#9aa7bd] hover:text-[#00e5ff] transition-colors underline decoration-[#263347] hover:decoration-[#00e5ff] underline-offset-4 whitespace-nowrap"
-                            >
-                              {preset.label}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </HardSurfaceCard>
-
-                    {/* Live 3D Hard-Surface Metallic Shader Viewport with Interactive Finish & Explode Dock */}
-                    <div className="lg:col-span-6 rounded-xl border border-[#1f2836] bg-[#070a10] overflow-hidden flex flex-col min-h-[340px]">
-                      <div className="flex-1 relative min-h-[290px]">
-                        <EngineCore3D
-                          activeDownloads={activeDownloads.length}
-                          threads={effectiveThreadCeiling}
-                          mode={coreMode}
-                          finish={metalFinish}
-                          accentOverride={accentOverride}
-                          exploded={explodedView}
-                        />
-                      </div>
-
-                      <div className="px-3.5 py-2.5 border-t border-[#18202c] bg-[#0a0e15] flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-1 p-0.5 rounded-md recessed-well">
-                          {(["obsidian", "chrome", "brass"] as const).map((f) => (
-                            <button
-                              key={f}
-                              onClick={() => setMetalFinish(f)}
-                              className={`px-2 py-1 text-[11px] font-medium capitalize rounded transition-colors whitespace-nowrap ${
-                                metalFinish === f
-                                  ? "bg-[#1c2738] text-[#edf2fa]"
-                                  : "text-[#69778f] hover:text-[#c5d0e1]"
-                              }`}
-                            >
-                              {f}
-                            </button>
-                          ))}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {ACCENT_SWATCHES.map((s) => (
-                            <button
-                              key={s.id}
-                              onClick={() => setAccentOverride(s.id)}
-                              title={`Accent: ${s.label}`}
-                              aria-label={`Set glow accent to ${s.label}`}
-                              className={`w-4 h-4 rounded-full border transition-transform ${
-                                accentOverride === s.id
-                                  ? "scale-115 border-white"
-                                  : "border-white/25 opacity-75 hover:opacity-100"
-                              }`}
-                              style={{ backgroundColor: s.color }}
-                            />
-                          ))}
-                        </div>
-
-                        <button
-                          onClick={() => setExplodedView((v) => !v)}
-                          className={`px-2.5 py-1 rounded-md text-[11px] font-medium border inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
-                            explodedView
-                              ? "border-[#00e5ff]/60 bg-[#00e5ff]/12 text-[#00e5ff]"
-                              : "border-[#222d3f] bg-[#101620] text-[#9aa7bd] hover:text-white"
-                          }`}
-                        >
-                          <Layers className="w-3 h-3" />
-                          <span>{explodedView ? "Assemble" : "Explode"}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Full-Width 4-Column Operational Metric Strip */}
-                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    <HardSurfaceCard onClick={() => setView("downloads")} glowColor="cyan" className="p-4">
-                      <div className="text-xs text-[#69778f]">Active Transfers</div>
-                      <div className="mt-1.5 text-2xl font-semibold font-mono-tech text-[#edf2fa]">
-                        {activeDownloads.length}
-                      </div>
-                      <div className="mt-1 text-xs font-mono-tech text-[#00e5ff]">
-                        {activeDownloads.length > 0
-                          ? `${formatBytes(aggregateSpeed)}/s live`
-                          : `${persisted.tasks.length} total in queue`}
-                      </div>
-                    </HardSurfaceCard>
-
-                    <HardSurfaceCard
-                      onClick={() => setPaywallOpen(true)}
-                      glowColor={persisted.isPro ? "amber" : "cyan"}
-                      className="p-4"
-                    >
-                      <div className="text-xs text-[#69778f]">Thread Ceiling</div>
-                      <div className="mt-1.5 text-2xl font-semibold font-mono-tech text-[#edf2fa]">
-                        {effectiveThreadCeiling}
-                      </div>
-                      <div className="mt-1 text-xs text-[#9aa7bd]">
-                        {persisted.isPro ? "Turbo range chunking" : "Upgrade for 16x Turbo"}
-                      </div>
-                    </HardSurfaceCard>
-
-                    <HardSurfaceCard onClick={() => probeInputRef.current?.focus()} glowColor="emerald" className="p-4">
-                      <div className="text-xs text-[#69778f]">Supported Modes</div>
-                      <div className="mt-1.5 text-2xl font-semibold font-mono-tech text-[#edf2fa]">10</div>
-                      <div className="mt-1 text-xs text-[#9aa7bd]">
-                        LinkedIn, YouTube, Direct & more
-                      </div>
-                    </HardSurfaceCard>
-
-                    <HardSurfaceCard
-                      onClick={() => setView("social")}
-                      glowColor={isEngineStale ? "amber" : "emerald"}
-                      className="p-4"
-                    >
-                      <div className="text-xs text-[#69778f]">Engine Health</div>
-                      <div className="mt-1.5 text-xl font-semibold font-mono-tech text-[#edf2fa] flex items-center gap-2">
-                        {isEngineStale ? (
-                          <AlertTriangle className="w-4 h-4 text-[#ffaa00]" />
-                        ) : (
-                          <ShieldCheck className="w-4 h-4 text-[#10f0a0]" />
-                        )}
-                        <span>
-                          {!socialEngineEnabled ? "Store Safe" : isEngineStale ? `Stale ${engineAgeDays}d` : "Nominal"}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-xs font-mono-tech text-[#9aa7bd]">
-                        {socialEngineEnabled ? `yt-dlp ${persisted.engineStatus.ytdlpVersion}` : "Social module off"}
-                      </div>
-                    </HardSurfaceCard>
-                  </div>
-
-                  {/* Interactive 10 Reputable Download Modes Matrix (incl. LinkedIn) */}
-                  <SupportedModesSection
-                    socialEngineEnabled={socialEngineEnabled}
-                    onCopyAndPopup={handleModeCopyPopup}
-                    onInspectUrl={(u) => runProbe(u)}
-                  />
-
-                  {/* Secondary Split: Recent Metadata Cache & Scheduled Queues */}
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                    <HardSurfaceCard tilt={false} className="lg:col-span-7 p-5">
-                      <div className="flex items-center justify-between pb-3 border-b border-[#1f2836]">
-                        <h2 className="text-sm font-semibold text-[#edf2fa]">
-                          Recent Pre-Fetched Metadata
-                        </h2>
-                        <span className="text-xs font-mono-tech text-[#69778f]">
-                          30m TTL · Click to open options
-                        </span>
-                      </div>
-                      {persisted.metadataCache.length === 0 ? (
-                        <div className="py-10 text-center text-xs text-[#69778f]">
-                          Copy or inspect any link above to populate the 30-minute metadata cache.
-                        </div>
-                      ) : (
-                        <div className="mt-3 divide-y divide-[#18202c]">
-                          {persisted.metadataCache.map((entry) => (
-                            <button
-                              key={entry.videoId}
-                              onClick={() => setActiveSheetEntry(entry)}
-                              className="w-full py-3 text-left flex items-center justify-between gap-4 hover:bg-white/[0.02] px-2 -mx-2 rounded-lg transition-colors"
-                            >
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium text-[#edf2fa] truncate">
-                                  {entry.title}
-                                </div>
-                                <div className="mt-0.5 text-xs font-mono-tech text-[#9aa7bd]">
-                                  {entry.platform} · {entry.recommendedStrategy} · {entry.latencyMs} ms
-                                </div>
-                              </div>
-                              <Play className="w-4 h-4 text-[#00e5ff] shrink-0" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </HardSurfaceCard>
-
-                    <HardSurfaceCard tilt={false} className="lg:col-span-5 p-5">
-                      <div className="flex items-center justify-between pb-3 border-b border-[#1f2836]">
-                        <h2 className="text-sm font-semibold text-[#edf2fa] flex items-center gap-2">
-                          <Radio className="w-4 h-4 text-[#00e5ff]" />
-                          <span>Scheduled RSS & Playlists</span>
-                        </h2>
-                        <span className="text-xs text-[#69778f]">Wi-Fi Sync</span>
-                      </div>
-                      <div className="mt-3 space-y-2.5">
-                        {persisted.scheduledQueues.map((q) => (
-                          <div
-                            key={q.id}
-                            className="recessed-well rounded-lg p-3 flex items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-medium text-[#edf2fa] truncate">
-                                {q.title}
-                              </div>
-                              <div className="mt-0.5 text-[11px] font-mono-tech text-[#69778f]">
-                                {q.scheduleLabel} · Last: {q.lastRunLabel}
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => {
-                                if (!persisted.isPro) {
-                                  setPaywallOpen(true);
-                                  return;
-                                }
-                                setPersisted((prev) => ({
-                                  ...prev,
-                                  scheduledQueues: prev.scheduledQueues.map((item) =>
-                                    item.id === q.id ? { ...item, enabled: !item.enabled } : item
-                                  ),
-                                }));
-                              }}
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-medium border whitespace-nowrap ${
-                                q.enabled
-                                  ? "border-[#10f0a0]/50 bg-[#10f0a0]/12 text-[#10f0a0]"
-                                  : "border-[#2a364a] bg-[#0e131b] text-[#9aa7bd]"
-                              }`}
-                            >
-                              {q.enabled ? "Active" : "Paused"}
-                            </button>
-                          </div>
-                        ))}
-                        <div className="pt-1 flex items-center gap-2 text-[11px] text-[#69778f]">
-                          <HardDrive className="w-3.5 h-3.5" />
-                          <span>{persisted.mediaItems.length} items indexed in local library</span>
-                        </div>
-                      </div>
-                    </HardSurfaceCard>
-                  </div>
-                </div>
+              {view === "home" && (
+                <HomeView
+                  bookmarks={persisted.bookmarks}
+                  defaultEngine={persisted.theme.defaultSearchEngine}
+                  bookmarkColumns={persisted.theme.bookmarkColumns}
+                  showBookmarkUrls={persisted.theme.showBookmarkUrls}
+                  probing={probing}
+                  probeError={probeError}
+                  onChangeDefaultEngine={(eng) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      theme: { ...prev.theme, defaultSearchEngine: eng },
+                      downloadPrefs: { ...prev.downloadPrefs, defaultSearchEngine: eng },
+                    }))
+                  }
+                  onInspectUrl={runProbe}
+                  onPlayMedia={(media) => {
+                    setPlayerMedia(media);
+                    setView("player");
+                  }}
+                  onAddBookmark={(site) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      bookmarks: [...prev.bookmarks, { ...site, id: `bm-${Date.now()}` }],
+                    }))
+                  }
+                  onUpdateBookmark={(id, patch) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      bookmarks: prev.bookmarks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+                    }))
+                  }
+                  onDeleteBookmark={(id) => {
+                    setPersisted((prev) => ({
+                      ...prev,
+                      bookmarks: prev.bookmarks.filter((b) => b.id !== id),
+                    }));
+                    showToast("Bookmark removed.");
+                  }}
+                  onClearProbeError={() => setProbeError(null)}
+                  onShowToast={showToast}
+                />
               )}
 
               {view === "downloads" && (
@@ -1161,14 +924,66 @@ export default function App() {
                   speedHistory={speedHistory}
                   onChangeThreadPreset={(t) => {
                     setThreadPreset(t);
-                    showToast(`Thread engine switched to ${t}x mode.`);
+                    showToast(`Thread count set to ${t}x.`);
                   }}
                   onTogglePause={handleTogglePause}
-                  onStartAll={handleStartAll}
-                  onPauseAll={handlePauseAll}
-                  onClearCompleted={handleClearCompleted}
+                  onStartAll={() =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      tasks: prev.tasks.map((t) =>
+                        t.status === "paused" || t.status === "queued"
+                          ? {
+                              ...t,
+                              status: "downloading",
+                              chunks: t.chunks.map((c) =>
+                                c.status === "done" ? c : { ...c, status: "active" }
+                              ),
+                            }
+                          : t
+                      ),
+                    }))
+                  }
+                  onPauseAll={() =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      tasks: prev.tasks.map((t) =>
+                        t.status === "downloading"
+                          ? {
+                              ...t,
+                              status: "paused",
+                              speedBytesPerSec: 0,
+                              chunks: t.chunks.map((c) =>
+                                c.status === "done" ? c : { ...c, status: "paused" }
+                              ),
+                            }
+                          : t
+                      ),
+                    }))
+                  }
+                  onClearCompleted={() => {
+                    setPersisted((prev) => ({
+                      ...prev,
+                      tasks: prev.tasks.filter((t) => t.status !== "completed"),
+                    }));
+                    showToast("Cleared completed downloads.");
+                  }}
                   onSimulateDrop={handleSimulateDrop}
-                  onRetryTask={handleRetryTask}
+                  onRetryTask={(id) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      tasks: prev.tasks.map((t) =>
+                        t.id === id
+                          ? {
+                              ...t,
+                              status: "downloading",
+                              retryCount: 0,
+                              errorCode: null,
+                              errorMessage: null,
+                            }
+                          : t
+                      ),
+                    }))
+                  }
                   onRemoveTask={(id) =>
                     setPersisted((prev) => ({
                       ...prev,
@@ -1194,7 +1009,7 @@ export default function App() {
                       }));
                       return {
                         id: `batch-${Date.now()}-${idx}`,
-                        title: u.split("/").pop() || `Batch Media ${idx + 1}`,
+                        title: u.split("/").pop() || `Media Item ${idx + 1}`,
                         url: u,
                         canonicalUrl: u,
                         sourceType: "direct",
@@ -1212,8 +1027,8 @@ export default function App() {
                         errorMessage: null,
                         retryCount: 0,
                         priority: "normal",
-                        wifiOnly: true,
-                        smartFolder: "Downloads/",
+                        wifiOnly: persisted.downloadPrefs.wifiOnlyScheduled,
+                        smartFolder: persisted.downloadPrefs.defaultSaveFolder,
                         createdAt: Date.now() + idx,
                         completedAt: null,
                       };
@@ -1222,40 +1037,18 @@ export default function App() {
                       ...prev,
                       tasks: [...batchTasks, ...prev.tasks],
                     }));
-                    showToast(`Queued ${batchTasks.length} batch transfers.`);
+                    showToast(`Added ${batchTasks.length} URL(s) to queue.`);
                   }}
                   onOpenPaywall={() => setPaywallOpen(true)}
                 />
               )}
 
-              {view === "social" && (
-                <SocialEngineView
-                  enabled={socialEngineEnabled}
-                  isPro={persisted.isPro}
-                  engineStatus={persisted.engineStatus}
-                  onUpdateEngine={handleUpdateEngine}
-                  onSwitchBuild={(profile) =>
-                    setPersisted((prev) => ({ ...prev, buildProfile: profile }))
-                  }
-                  onOpenPaywall={() => setPaywallOpen(true)}
-                  onRunProbe={(u) => {
-                    setView("command");
-                    runProbe(u);
-                  }}
-                />
-              )}
-
-              {view === "cloud" && (
-                <CloudRelayView
-                  isPro={persisted.isPro}
-                  initialUrl={cloudSeedUrl}
-                  onOpenPaywall={() => setPaywallOpen(true)}
-                />
-              )}
-
-              {view === "ai" && (
-                <AiOrganizerView
+              {view === "player" && (
+                <PlayerView
                   items={persisted.mediaItems}
+                  currentMedia={playerMedia}
+                  onSelectMedia={setPlayerMedia}
+                  onInspectUrl={runProbe}
                   onItemOrganized={(itemId, payload) => {
                     setPersisted((prev) => ({
                       ...prev,
@@ -1282,7 +1075,7 @@ export default function App() {
                   decoyPin={persisted.decoyPin}
                   onUpdatePins={(realPin, decoyPin) => {
                     setPersisted((prev) => ({ ...prev, realPin, decoyPin }));
-                    showToast("Vault & Decoy PINs updated.");
+                    showToast("Vault PINs updated.");
                   }}
                   onToggleVaultLock={(itemId) => {
                     setPersisted((prev) => ({
@@ -1296,27 +1089,150 @@ export default function App() {
                 />
               )}
 
-              {view === "blueprint" && <BlueprintView />}
+              {view === "settings" && (
+                <SettingsView
+                  theme={persisted.theme}
+                  customPacks={persisted.customPacks}
+                  downloadPrefs={persisted.downloadPrefs}
+                  repoConfig={persisted.repoConfig}
+                  repoPayload={repoPayload}
+                  repoLoading={repoLoading}
+                  engineStatus={persisted.engineStatus}
+                  buildProfile={persisted.buildProfile}
+                  isPro={persisted.isPro}
+                  threadPreset={effectiveThreadCeiling}
+                  autoPopupOnCopy={persisted.autoPopupOnCopy}
+                  cacheCount={persisted.metadataCache.length}
+                  completedCount={persisted.tasks.filter((t) => t.status === "completed").length}
+                  bookmarkCount={persisted.bookmarks.length}
+                  scheduledQueues={persisted.scheduledQueues}
+                  onUpdateTheme={(patch) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      theme: { ...prev.theme, ...patch },
+                    }))
+                  }
+                  onUpdateDownloadPrefs={(patch) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      downloadPrefs: { ...prev.downloadPrefs, ...patch },
+                    }))
+                  }
+                  onApplyLookPack={handleApplyLookPack}
+                  onSaveCustomPack={handleSaveCustomPack}
+                  onDeleteCustomPack={(id) => {
+                    setPersisted((prev) => ({
+                      ...prev,
+                      customPacks: prev.customPacks.filter((p) => p.id !== id),
+                    }));
+                    showToast("Deleted custom pack.");
+                  }}
+                  onUpdateRepoConfig={(patch) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      repoConfig: { ...prev.repoConfig, ...patch },
+                    }))
+                  }
+                  onCheckRepoUpdates={(force) => checkRepoUpdates(force, false)}
+                  onPreviewUpdate={(target) => setUpdatePreview(target)}
+                  onUpdateEngine={handleUpdateEngine}
+                  onSwitchBuild={(profile) =>
+                    setPersisted((prev) => ({ ...prev, buildProfile: profile }))
+                  }
+                  onChangeThreadPreset={(t) => {
+                    setThreadPreset(t);
+                    showToast(`Thread count set to ${t}x.`);
+                  }}
+                  onToggleAutoPopup={() =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      autoPopupOnCopy: !prev.autoPopupOnCopy,
+                    }))
+                  }
+                  onToggleScheduledQueue={(id) =>
+                    setPersisted((prev) => ({
+                      ...prev,
+                      scheduledQueues: prev.scheduledQueues.map((q) =>
+                        q.id === id ? { ...q, enabled: !q.enabled } : q
+                      ),
+                    }))
+                  }
+                  onClearCache={() => {
+                    setPersisted((prev) => ({ ...prev, metadataCache: [] }));
+                    showToast("Metadata cache cleared.");
+                  }}
+                  onClearCompleted={() => {
+                    setPersisted((prev) => ({
+                      ...prev,
+                      tasks: prev.tasks.filter((t) => t.status !== "completed"),
+                    }));
+                    showToast("Completed downloads cleared.");
+                  }}
+                  onResetDefaults={() => {
+                    localStorage.removeItem(STORAGE_KEY);
+                    setPersisted({
+                      tasks: INITIAL_TASKS,
+                      mediaItems: INITIAL_MEDIA_ITEMS,
+                      bookmarks: DEFAULT_BOOKMARKS,
+                      engineStatus: INITIAL_ENGINE_STATUS,
+                      metadataCache: [],
+                      scheduledQueues: INITIAL_SCHEDULED_QUEUES,
+                      buildProfile: "direct",
+                      isPro: false,
+                      realPin: "1234",
+                      decoyPin: "9999",
+                      autoPopupOnCopy: true,
+                      theme: DEFAULT_THEME_SETTINGS,
+                      downloadPrefs: DEFAULT_DOWNLOAD_PREFS,
+                      customPacks: [],
+                      repoConfig: DEFAULT_REPO_CONFIG,
+                    });
+                    showToast("Reset to default settings.");
+                  }}
+                  onOpenPaywall={() => setPaywallOpen(true)}
+                  onInspectUrl={(u) => {
+                    setView("home");
+                    runProbe(u);
+                  }}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </main>
       </div>
 
-      {/* Sliding Pre-Fetched Clipboard Action Sheet */}
+      {/* Download Options Popup Sheet */}
       <ClipboardActionSheet
         entry={activeSheetEntry}
         socialEngineEnabled={socialEngineEnabled}
         isPro={persisted.isPro}
         onClose={() => setActiveSheetEntry(null)}
         onStartDownload={handleStartDownload}
-        onSendToCloud={(u) => {
-          setCloudSeedUrl(u);
-          setView("cloud");
+        onSendToCloud={() => {
+          setView("settings");
+          showToast("Open Cloud & Storage in Settings to configure cloud relays.");
         }}
         onOpenPaywall={() => setPaywallOpen(true)}
       />
 
-      {/* Monetization & Tier Modal */}
+      {/* GitHub Repo Update Auto-Preview Modal */}
+      <UpdatePreviewModal
+        preview={updatePreview}
+        onClose={() => setUpdatePreview(null)}
+        onApplyCheckpoint={(label, sha) => {
+          setPersisted((prev) => ({
+            ...prev,
+            repoConfig: {
+              ...prev.repoConfig,
+              installedVersionLabel: label,
+              installedCommitSha: sha,
+            },
+          }));
+          showToast(`Saved installed checkpoint: ${label}.`);
+        }}
+      />
+
+      {/* Pro Modal */}
       <PaywallModal
         open={paywallOpen}
         isPro={persisted.isPro}
@@ -1325,18 +1241,19 @@ export default function App() {
         onTogglePro={(next) => {
           setPersisted((prev) => ({ ...prev, isPro: next }));
           setThreadPreset(next ? 16 : 4);
-          showToast(next ? "Pro preview enabled (16x Turbo unlocked)." : "Switched to Free tier.");
+          showToast(next ? "Pro preview enabled." : "Switched to Free tier.");
         }}
       />
 
-      {/* Transient Toast Feedback */}
+      {/* Crisp Flat Toast */}
       <AnimatePresence>
         {toastMessage && (
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 16 }}
-            className="fixed bottom-5 right-5 z-50 chassis-surface rounded-lg px-4 py-2.5 text-xs font-medium text-[#edf2fa] border border-[#00e5ff]/45 shadow-[0_0_24px_-8px_rgba(0,229,255,0.45)]"
+            exit={{ opacity: 0, y: 10 }}
+            transition={{ duration: 0.16 }}
+            className="fixed bottom-5 right-5 z-50 chassis-surface rounded-md px-4 py-2.5 text-xs font-medium text-[#f1f5f9] border border-[#334155]"
           >
             {toastMessage}
           </motion.div>

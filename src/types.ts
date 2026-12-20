@@ -4,6 +4,7 @@ export type EngineChannel = "stable" | "nightly";
 export type TaskStatus = "queued" | "probing" | "downloading" | "paused" | "retrying" | "completed" | "failed";
 export type DownloadStrategy = "single-stream" | "chunked" | "social-bridge" | "cloud-relay";
 export type MediaCategory = "Lectures" | "Music" | "Tutorials" | "Documents";
+export type SearchEngineId = "youtube" | "vimeo" | "dailymotion" | "soundcloud" | "archive";
 export type EngineErrorCode =
   | "EXTRACTOR_OUTDATED"
   | "FORBIDDEN"
@@ -120,19 +121,68 @@ export interface ScheduledQueueItem {
   lastRunLabel: string;
 }
 
+export interface BookmarkSite {
+  id: string;
+  name: string;
+  url: string;
+  category: "Video" | "Social" | "Audio" | "Open Web" | "Docs" | "Custom";
+  description: string;
+  accentHex: string;
+}
+
+export interface SearchResultItem {
+  id: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views: string;
+  published: string;
+  thumbnail: string;
+  url: string;
+}
+
+export interface DownloadPreferences {
+  defaultQuality: "2160p" | "1440p" | "1080p" | "720p" | "audio";
+  defaultContainer: "mp4" | "mkv" | "webm" | "m4a" | "mp3" | "flac";
+  audioBitrate: "128" | "192" | "256" | "320";
+  defaultSaveFolder: string;
+  smartSubfolders: boolean;
+  autoFetchSubtitles: boolean;
+  subtitleLanguage: string;
+  embedThumbnails: boolean;
+  embedMetadata: boolean;
+  filenameTemplate: string;
+  maxConcurrent: number; // 0 = Unlimited
+  autoRetryCount: number;
+  retryBackoffSec: number;
+  bandwidthLimitMbps: number; // 0 = Unlimited
+  autoUnwrapRedirects: boolean;
+  browserImpersonation: boolean;
+  proxyUrl: string;
+  customUserAgent: string;
+  preferZeroRemux: boolean;
+  wifiOnlyScheduled: boolean;
+  autoVerifyChecksum: boolean;
+  skipDuplicates: boolean;
+  defaultSearchEngine: SearchEngineId;
+}
+
+export interface PlayerMediaSelection {
+  id: string;
+  title: string;
+  url: string;
+  kind: "youtube" | "video" | "audio";
+  channel?: string;
+  duration?: string;
+  thumbnail?: string;
+}
+
 export interface FeatureFlags {
   socialEngine: boolean;
   isPro: boolean;
 }
 
-export type AppView =
-  | "command"
-  | "downloads"
-  | "social"
-  | "cloud"
-  | "ai"
-  | "vault"
-  | "blueprint";
+export type AppView = "home" | "downloads" | "player" | "vault" | "settings";
 
 export interface ProbeDiagnosticStep {
   step: number;

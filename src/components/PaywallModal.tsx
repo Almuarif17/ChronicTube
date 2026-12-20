@@ -50,7 +50,7 @@ export function PaywallModal({
             transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className="relative z-10 w-full max-w-3xl rounded-2xl chassis-surface overflow-hidden max-h-[90vh] overflow-y-auto"
           >
-            <div className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#ffaa00] to-transparent glow-line-amber" />
+            <div aria-hidden="true" className="h-px w-full bg-[var(--border-bezel)]" />
 
             <div className="p-6 sm:p-8">
               <div className="flex items-start justify-between gap-4">

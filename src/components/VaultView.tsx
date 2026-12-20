@@ -177,8 +177,8 @@ export function VaultView({
                     key={idx}
                     className={`w-4 h-4 rounded-full border transition-all ${
                       idx < pinEntry.length
-                        ? "bg-[#00e5ff] border-[#00e5ff] glow-line-cyan"
-                        : "bg-[#090d13] border-[#2b374b]"
+                        ? "bg-[var(--accent-primary)] border-[var(--accent-primary)]"
+                        : "bg-[#0d1016] border-[#2b3240]"
                     }`}
                   />
                 ))}

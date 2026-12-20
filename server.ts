@@ -133,16 +133,28 @@ function classifyUrl(urlObj: URL): {
   const pathname = urlObj.pathname.toLowerCase();
 
   const platformMatchers = [
+    { match: "youtube.com", platform: "YouTube", modeId: "youtube", sourceType: "social" as const },
+    { match: "youtu.be", platform: "YouTube", modeId: "youtube", sourceType: "social" as const },
     { match: "linkedin.com", platform: "LinkedIn", modeId: "linkedin", sourceType: "social" as const },
     { match: "lnkd.in", platform: "LinkedIn", modeId: "linkedin", sourceType: "social" as const },
     { match: "tiktok.com", platform: "TikTok", modeId: "tiktok", sourceType: "social" as const },
-    { match: "youtube.com", platform: "YouTube", modeId: "youtube", sourceType: "social" as const },
-    { match: "youtu.be", platform: "YouTube", modeId: "youtube", sourceType: "social" as const },
     { match: "instagram.com", platform: "Instagram", modeId: "instagram", sourceType: "social" as const },
     { match: "instagr.am", platform: "Instagram", modeId: "instagram", sourceType: "social" as const },
     { match: "x.com", platform: "X / Twitter", modeId: "x-twitter", sourceType: "social" as const },
     { match: "twitter.com", platform: "X / Twitter", modeId: "x-twitter", sourceType: "social" as const },
     { match: "vimeo.com", platform: "Vimeo", modeId: "vimeo", sourceType: "social" as const },
+    { match: "reddit.com", platform: "Reddit", modeId: "universal", sourceType: "social" as const },
+    { match: "v.redd.it", platform: "Reddit", modeId: "universal", sourceType: "social" as const },
+    { match: "facebook.com", platform: "Facebook", modeId: "universal", sourceType: "social" as const },
+    { match: "fb.watch", platform: "Facebook", modeId: "universal", sourceType: "social" as const },
+    { match: "twitch.tv", platform: "Twitch", modeId: "universal", sourceType: "social" as const },
+    { match: "soundcloud.com", platform: "SoundCloud", modeId: "universal", sourceType: "social" as const },
+    { match: "dailymotion.com", platform: "Dailymotion", modeId: "universal", sourceType: "social" as const },
+    { match: "dai.ly", platform: "Dailymotion", modeId: "universal", sourceType: "social" as const },
+    { match: "pinterest.com", platform: "Pinterest", modeId: "universal", sourceType: "social" as const },
+    { match: "bandcamp.com", platform: "Bandcamp", modeId: "universal", sourceType: "social" as const },
+    { match: "archive.org", platform: "Internet Archive", modeId: "direct-http", sourceType: "direct" as const },
+    { match: "commons.wikimedia.org", platform: "Wikimedia", modeId: "direct-http", sourceType: "direct" as const },
     { match: "github.com", platform: "GitHub", modeId: "github", sourceType: "direct" as const },
     { match: "raw.githubusercontent.com", platform: "GitHub", modeId: "github", sourceType: "direct" as const },
     { match: "drive.google.com", platform: "Cloud Share", modeId: "cloud-share", sourceType: "direct" as const },
@@ -242,6 +254,342 @@ async function startServer() {
       aria2Version: "1.37.0",
       releaseNotes: "Updated TikTok universal rehydration JSON parser and Chrome 132 TLS impersonation profile.",
     });
+  });
+
+  // Live YouTube Search proxy (parses public ytInitialData; returns honest fallback URL on network restriction)
+  app.get("/api/search", async (req: Request, res: Response) => {
+    const query = String(req.query.q || "").trim();
+    const engine = String(req.query.engine || "youtube").toLowerCase();
+
+    if (!query || query.length > 200) {
+      res.status(400).json({ ok: false, error: "Enter a search query (1-200 characters)." });
+      return;
+    }
+
+    const searchUrls: Record<string, string> = {
+      youtube: `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      vimeo: `https://vimeo.com/search?q=${encodeURIComponent(query)}`,
+      dailymotion: `https://www.dailymotion.com/search/${encodeURIComponent(query)}`,
+      soundcloud: `https://soundcloud.com/search?q=${encodeURIComponent(query)}`,
+      archive: `https://archive.org/search?query=${encodeURIComponent(query)}`,
+    };
+    const fallbackUrl = searchUrls[engine] || searchUrls.youtube;
+
+    if (engine !== "youtube") {
+      res.json({
+        ok: true,
+        engine,
+        query,
+        results: [],
+        fallbackUrl,
+        note: `Direct external search ready for ${engine}.`,
+      });
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const response = await fetch(fallbackUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+          "Accept-Language": "en-US,en;q=0.9",
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        res.json({
+          ok: false,
+          engine,
+          query,
+          results: [],
+          fallbackUrl,
+          error: `YouTube returned HTTP ${response.status}. Open the search directly below.`,
+        });
+        return;
+      }
+
+      const html = await response.text();
+      const match = html.match(/var ytInitialData = (\{.+?\});<\/script>/);
+      if (!match?.[1]) {
+        res.json({
+          ok: false,
+          engine,
+          query,
+          results: [],
+          fallbackUrl,
+          error: "Could not parse live YouTube results in this network environment.",
+        });
+        return;
+      }
+
+      const data = JSON.parse(match[1]) as {
+        contents?: {
+          twoColumnSearchResultsRenderer?: {
+            primaryContents?: {
+              sectionListRenderer?: {
+                contents?: Array<{
+                  itemSectionRenderer?: {
+                    contents?: Array<{
+                      videoRenderer?: {
+                        videoId?: string;
+                        title?: { runs?: Array<{ text?: string }> };
+                        ownerText?: { runs?: Array<{ text?: string }> };
+                        lengthText?: { simpleText?: string };
+                        shortViewCountText?: { simpleText?: string };
+                        publishedTimeText?: { simpleText?: string };
+                        thumbnail?: { thumbnails?: Array<{ url?: string }> };
+                      };
+                    }>;
+                  };
+                }>;
+              };
+            };
+          };
+        };
+      };
+
+      const sections =
+        data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+          ?.contents || [];
+
+      const results: Array<{
+        id: string;
+        title: string;
+        channel: string;
+        duration: string;
+        views: string;
+        published: string;
+        thumbnail: string;
+        url: string;
+      }> = [];
+
+      for (const sec of sections) {
+        const items = sec?.itemSectionRenderer?.contents || [];
+        for (const item of items) {
+          const v = item?.videoRenderer;
+          if (!v?.videoId) continue;
+          const title = v.title?.runs?.map((r) => r.text || "").join("") || "Untitled Video";
+          const channel = v.ownerText?.runs?.[0]?.text || "YouTube Creator";
+          const thumbs = v.thumbnail?.thumbnails || [];
+          const thumbnail =
+            thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`;
+          results.push({
+            id: v.videoId,
+            title,
+            channel,
+            duration: v.lengthText?.simpleText || "Live",
+            views: v.shortViewCountText?.simpleText || "",
+            published: v.publishedTimeText?.simpleText || "",
+            thumbnail,
+            url: `https://www.youtube.com/watch?v=${v.videoId}`,
+          });
+          if (results.length >= 16) break;
+        }
+        if (results.length >= 16) break;
+      }
+
+      if (results.length === 0) {
+        res.json({
+          ok: false,
+          engine,
+          query,
+          results: [],
+          fallbackUrl,
+          error: "No playable video results returned for that query.",
+        });
+        return;
+      }
+
+      res.json({ ok: true, engine, query, results, fallbackUrl });
+    } catch {
+      res.json({
+        ok: false,
+        engine,
+        query,
+        results: [],
+        fallbackUrl,
+        error: "Live YouTube search is unavailable in this environment. You can open results directly on YouTube.",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // In-memory cache (2 min TTL) for GitHub repo checks to stay friendly with rate limits
+  const repoCache = new Map<string, { fetchedAt: number; payload: unknown }>();
+
+  // Real GitHub Repository Update Tracker (defaults to Almuarif17/ChronicTube)
+  app.get("/api/repo/updates", async (req: Request, res: Response) => {
+    const rawOwner = String(req.query.owner || "Almuarif17").trim();
+    const rawRepo = String(req.query.repo || "ChronicTube").trim();
+    const rawBranch = String(req.query.branch || "").trim();
+    const forceRefresh = req.query.refresh === "1";
+
+    if (!/^[a-zA-Z0-9._-]+$/.test(rawOwner) || !/^[a-zA-Z0-9._-]+$/.test(rawRepo)) {
+      res.status(400).json({ error: "Invalid GitHub owner or repository name." });
+      return;
+    }
+
+    const cacheKey = `${rawOwner}/${rawRepo}:${rawBranch}`.toLowerCase();
+    const cached = repoCache.get(cacheKey);
+    if (!forceRefresh && cached && Date.now() - cached.fetchedAt < 120_000) {
+      res.json({ ...(cached.payload as object), fromCache: true });
+      return;
+    }
+
+    const headers: Record<string, string> = {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "ChronicTube-Updater/2.0",
+      "X-GitHub-Api-Version": "2022-11-28",
+    };
+    if (process.env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    }
+
+    const fetchJson = async (url: string) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const r = await fetch(url, { headers, signal: controller.signal });
+        const text = await r.text();
+        let data: unknown = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null;
+        }
+        return { ok: r.ok, status: r.status, data, rateRemaining: r.headers.get("x-ratelimit-remaining") };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    try {
+      const base = `https://api.github.com/repos/${encodeURIComponent(rawOwner)}/${encodeURIComponent(rawRepo)}`;
+      const repoRes = await fetchJson(base);
+
+      if (!repoRes.ok) {
+        const msg =
+          repoRes.status === 404
+            ? `Repository github.com/${rawOwner}/${rawRepo} was not found or is currently private.`
+            : repoRes.status === 403
+              ? "GitHub API rate limit reached. Try again shortly."
+              : `GitHub API returned HTTP ${repoRes.status}.`;
+        res.status(repoRes.status === 404 ? 404 : repoRes.status === 403 ? 429 : 502).json({
+          ok: false,
+          owner: rawOwner,
+          repo: rawRepo,
+          repoUrl: `https://github.com/${rawOwner}/${rawRepo}`,
+          status: repoRes.status,
+          error: msg,
+          checkedAt: Date.now(),
+        });
+        return;
+      }
+
+      const repoData = repoRes.data as {
+        full_name: string;
+        description: string | null;
+        default_branch: string;
+        stargazers_count: number;
+        forks_count: number;
+        open_issues_count: number;
+        pushed_at: string;
+        updated_at: string;
+        html_url: string;
+        language: string | null;
+        license?: { spdx_id?: string } | null;
+      };
+
+      const branch = rawBranch || repoData.default_branch || "main";
+
+      const [releasesRes, commitsRes, branchesRes] = await Promise.all([
+        fetchJson(`${base}/releases?per_page=6`),
+        fetchJson(`${base}/commits?sha=${encodeURIComponent(branch)}&per_page=10`),
+        fetchJson(`${base}/branches?per_page=12`),
+      ]);
+
+      const releases = Array.isArray(releasesRes.data)
+        ? releasesRes.data.map((rel: Record<string, unknown>) => ({
+            id: Number(rel.id || 0),
+            tagName: String(rel.tag_name || ""),
+            name: String(rel.name || rel.tag_name || "Release"),
+            body: String(rel.body || "No release notes provided."),
+            publishedAt: String(rel.published_at || rel.created_at || ""),
+            prerelease: Boolean(rel.prerelease),
+            htmlUrl: String(rel.html_url || repoData.html_url),
+            assets: Array.isArray(rel.assets)
+              ? rel.assets.map((a: Record<string, unknown>) => ({
+                  name: String(a.name || "asset"),
+                  size: Number(a.size || 0),
+                  downloadUrl: String(a.browser_download_url || ""),
+                }))
+              : [],
+          }))
+        : [];
+
+      const commits = Array.isArray(commitsRes.data)
+        ? commitsRes.data.map((c: Record<string, unknown>) => {
+            const commitObj = (c.commit || {}) as Record<string, unknown>;
+            const authorObj = (commitObj.author || {}) as Record<string, unknown>;
+            const ghAuthor = (c.author || {}) as Record<string, unknown>;
+            return {
+              sha: String(c.sha || ""),
+              shortSha: String(c.sha || "").slice(0, 7),
+              message: String(commitObj.message || "").split("\n")[0],
+              fullMessage: String(commitObj.message || ""),
+              authorName: String(authorObj.name || ghAuthor.login || "Contributor"),
+              date: String(authorObj.date || ""),
+              htmlUrl: String(c.html_url || repoData.html_url),
+            };
+          })
+        : [];
+
+      const branches = Array.isArray(branchesRes.data)
+        ? branchesRes.data.map((b: Record<string, unknown>) => String(b.name || ""))
+        : [branch];
+
+      const payload = {
+        ok: true,
+        owner: rawOwner,
+        repo: rawRepo,
+        fullName: repoData.full_name,
+        description: repoData.description || "No description provided.",
+        defaultBranch: repoData.default_branch,
+        activeBranch: branch,
+        stars: repoData.stargazers_count,
+        forks: repoData.forks_count,
+        openIssues: repoData.open_issues_count,
+        language: repoData.language || "Mixed",
+        license: repoData.license?.spdx_id || null,
+        pushedAt: repoData.pushed_at,
+        repoUrl: repoData.html_url,
+        latestRelease: releases[0] || null,
+        latestCommit: commits[0] || null,
+        releases,
+        commits,
+        branches,
+        rateRemaining: repoRes.rateRemaining ? Number(repoRes.rateRemaining) : null,
+        checkedAt: Date.now(),
+        fromCache: false,
+      };
+
+      repoCache.set(cacheKey, { fetchedAt: Date.now(), payload });
+      res.json(payload);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reach GitHub API.";
+      res.status(502).json({
+        ok: false,
+        owner: rawOwner,
+        repo: rawRepo,
+        repoUrl: `https://github.com/${rawOwner}/${rawRepo}`,
+        error: msg,
+        checkedAt: Date.now(),
+      });
+    }
   });
 
   // Smart Clipboard Probe: redirect resolution + SSRF guard + metadata pre-fetch

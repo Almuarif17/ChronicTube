@@ -11,7 +11,8 @@ export interface DownloadModeSpec {
     | "vimeo"
     | "github"
     | "cloud-share"
-    | "rss-podcast";
+    | "rss-podcast"
+    | "universal";
   name: string;
   shortLabel: string;
   category: "direct" | "social" | "cloud" | "feed";
@@ -176,6 +177,21 @@ export const SUPPORTED_DOWNLOAD_MODES: DownloadModeSpec[] = [
     accentHex: "#fbbf24",
     highlights: ["Auto-queues new episodes", "Wi-Fi-only scheduled sync", "AI summary & smart tagging"],
     storeCompliant: true,
+  },
+  {
+    id: "universal",
+    name: "Universal Web & Media Extractor",
+    shortLabel: "Any Website",
+    category: "social",
+    sourceType: "social",
+    sampleUrl: "https://www.reddit.com/r/videos/",
+    domains: ["reddit.com", "twitch.tv", "soundcloud.com", "facebook.com", "dailymotion.com", "pinterest.com", "bandcamp.com", "*"],
+    formatsSummary: "MP4 · WebM · MP3 · M4A · Original",
+    maxThreads: 16,
+    engineLabel: "Adaptive Universal Bridge",
+    accentHex: "#64748b",
+    highlights: ["No fixed platform limit", "Auto-detects direct streams & embeds", "Supports thousands of public sites"],
+    storeCompliant: false,
   },
 ];
 

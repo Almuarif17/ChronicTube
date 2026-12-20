@@ -96,10 +96,6 @@ export function DownloadQueueView({
   const currentMbPerSec = speedHistory[speedHistory.length - 1] ?? 0;
 
   const handleBatchSubmit = () => {
-    if (!isPro) {
-      onOpenPaywall();
-      return;
-    }
     const urls = batchText
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -113,11 +109,11 @@ export function DownloadQueueView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-semibold text-[#edf2fa]">
-            Fast Download Engine
+          <h2 className="text-2xl font-semibold text-[#f1f5f9]">
+            Downloads
           </h2>
-          <p className="mt-1 text-sm text-[#9aa7bd]">
-            Single-stream routing under 20 MB; multi-threaded range chunking with SHA-256 verification and smart folders.
+          <p className="mt-1 text-sm text-[#9aa4b2]">
+            Unlimited queue across any public URL with pause/resume, multi-threaded chunking, and SHA-256 checks.
           </p>
         </div>
 
@@ -219,7 +215,7 @@ export function DownloadQueueView({
             <div className="flex items-center gap-2 text-sm font-medium text-[#edf2fa]">
               <CheckCircle2 className="w-4 h-4 text-[#10f0a0]" />
               <span>
-                Prompt B Chunk Planner Verification ·{" "}
+                Chunk Engine Verification ·{" "}
                 {testResults.filter((r) => r.passed).length}/{testResults.length} Passed
               </span>
             </div>
@@ -383,9 +379,7 @@ export function DownloadQueueView({
                       initial={false}
                       animate={{ width: `${pct}%` }}
                       transition={{ duration: 0.2 }}
-                      className={`h-full ${accentColor} ${
-                        task.status === "downloading" ? "glow-line-cyan" : ""
-                      }`}
+                      className={`h-full ${accentColor}`}
                     />
                   </div>
 
@@ -520,9 +514,9 @@ export function DownloadQueueView({
 
           <HardSurfaceCard tilt={false} className="p-5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#edf2fa]">Batch URL Queue</h3>
-              <span className="text-[11px] font-mono-tech text-[#ffaa00]">
-                {isPro ? "Unlocked" : "Pro Tier"}
+              <h3 className="text-sm font-semibold text-[#f1f5f9]">Batch URL Queue</h3>
+              <span className="text-[11px] font-mono-tech text-[#10b981]">
+                Unlimited
               </span>
             </div>
             <textarea
@@ -530,14 +524,14 @@ export function DownloadQueueView({
               onChange={(e) => setBatchText(e.target.value)}
               rows={3}
               placeholder={"https://www.linkedin.com/posts/...\nhttps://youtu.be/..."}
-              className="mt-3 w-full recessed-well rounded-lg px-3 py-2 text-xs font-mono-tech text-[#edf2fa] placeholder:text-[#4e5d75] focus:outline-none focus:ring-1 focus:ring-[#00e5ff]/60 resize-none"
+              className="mt-3 w-full recessed-well rounded-lg px-3 py-2 text-xs font-mono-tech text-[#f1f5f9] placeholder:text-[#667085] focus:outline-none focus:border-[var(--accent-primary)] resize-none"
             />
             <button
               onClick={handleBatchSubmit}
-              className="mt-3 w-full machined-button-secondary py-2 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5"
+              className="mt-3 w-full machined-button-primary py-2 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5 text-[#00e5ff]" />
-              <span>{isPro ? "Parse & Enqueue URLs" : "Unlock Batch Parsing (Pro)"}</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add URLs to Queue</span>
             </button>
           </HardSurfaceCard>
         </div>

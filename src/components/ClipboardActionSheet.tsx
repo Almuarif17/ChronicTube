@@ -68,11 +68,8 @@ export function ClipboardActionSheet({
             transition={{ type: "spring", stiffness: 360, damping: 32 }}
             className="relative z-10 w-full max-w-2xl rounded-2xl chassis-surface overflow-hidden"
           >
-            {/* Top optical accent bar */}
-            <div
-              aria-hidden="true"
-              className="h-0.5 w-full bg-gradient-to-r from-transparent via-[#00e5ff] to-transparent glow-line-cyan"
-            />
+            {/* Clean top hairline */}
+            <div aria-hidden="true" className="h-px w-full bg-[var(--border-bezel)]" />
 
             <div className="p-6">
               <div className="flex items-start justify-between gap-4">
