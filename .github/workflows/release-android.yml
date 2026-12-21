@@ -1,0 +1,115 @@
+name: ChronicTube Android Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'Almuarif17/ChronicTube'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+
+      - name: Install dependencies and validate
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64" && test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" && test -n "$KEY_PASSWORD"
+          mkdir -p "$RUNNER_TEMP/ct-signing"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/ct-signing/release.keystore"
+          chmod 600 "$RUNNER_TEMP/ct-signing/release.keystore"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/ct-signing/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Validate semantic version and monotonic build number
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_LINE=$(grep -E '^version:' pubspec.yaml | head -n1 | sed 's/^version:[[:space:]]*//')
+          VERSION_NAME=${VERSION_LINE%%+*}
+          VERSION_CODE=${VERSION_LINE##*+}
+          [[ "$VERSION_LINE" != "$VERSION_NAME" ]]
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]]
+          [[ "${GITHUB_REF_NAME#v}" == "$VERSION_NAME" ]]
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+
+      - name: Build signed ARM64 APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: flutter build apk --release --target-platform android-arm64 --dart-define=SOCIAL_ENGINE=true
+
+      - name: Validate and prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          mkdir -p release-assets
+          NAME="ChronicTube-${VERSION_NAME}-arm64-v8a.apk"
+          cp "$APK" "release-assets/$NAME"
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)
+          "$BUILD_TOOLS/apksigner" verify --verbose "release-assets/$NAME"
+          (cd release-assets && sha256sum "$NAME" > SHA256SUMS.txt)
+          DIGEST=$(cut -d' ' -f1 release-assets/SHA256SUMS.txt)
+          APK_SIZE=$(stat -c%s "release-assets/$NAME")
+          cat > release-assets/release.json <<EOF
+          {
+            "schemaVersion": 1,
+            "packageName": "com.almuarif17.chronictube",
+            "version": "${VERSION_NAME}",
+            "versionCode": ${VERSION_CODE},
+            "tag": "${GITHUB_REF_NAME}",
+            "channel": "stable",
+            "notes": "",
+            "assets": [{"name": "${NAME}", "abi": "arm64-v8a", "sizeBytes": ${APK_SIZE}, "url": "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}", "sha256": "${DIGEST}"}]
+          }
+          EOF
+
+      - name: Publish stable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/*.apk release-assets/SHA256SUMS.txt release-assets/release.json \
+            --title "ChronicTube ${VERSION_NAME}" --generate-notes
+
+      - name: Remove signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/ct-signing"
