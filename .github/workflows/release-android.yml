@@ -93,6 +93,7 @@ jobs:
 
       - name: Build signed ARM64 APK
         env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/ct-signing/release.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -114,6 +115,8 @@ jobs:
           EXPECTED_CERT_SHA256="ec5d8ddd03cc1f176c07d79513358b2e43a53508f12eee013cecf4ec3afc190e"
           if [[ "$APK_SIGNER_SHA256" != "$EXPECTED_CERT_SHA256" ]]; then
             echo "::error::Built APK signer does not match the ChronicTube bootstrap certificate; refusing to publish."
+            echo "  expected (bootstrap): $EXPECTED_CERT_SHA256"
+            echo "  actual APK signer:      $APK_SIGNER_SHA256"
             exit 1
           fi
           echo "APK signer fingerprint matches the bootstrap certificate."
