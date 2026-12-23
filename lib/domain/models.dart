@@ -22,6 +22,9 @@ class FormatOption {
   final String ext;
   final String resolution;
   final int filesizeBytes;
+  final String mediaKind;
+  final String? videoCodec;
+  final String? audioCodec;
 
   const FormatOption({
     required this.id,
@@ -29,6 +32,9 @@ class FormatOption {
     required this.ext,
     required this.resolution,
     this.filesizeBytes = 0,
+    this.mediaKind = "media",
+    this.videoCodec,
+    this.audioCodec,
   });
 
   factory FormatOption.fromMap(Map<dynamic, dynamic> map) => FormatOption(
@@ -37,6 +43,9 @@ class FormatOption {
         ext: map["ext"]?.toString() ?? "mp4",
         resolution: map["resolution"]?.toString() ?? "auto",
         filesizeBytes: (map["filesize"] as num?)?.toInt() ?? 0,
+        mediaKind: map["mediaKind"]?.toString() ?? "media",
+        videoCodec: map["videoCodec"]?.toString(),
+        audioCodec: map["audioCodec"]?.toString(),
       );
 }
 
@@ -249,6 +258,7 @@ class DownloadPrefs {
   int maxRetries;
   String proxyUrl;
   SearchEngineId defaultSearchEngine;
+  String themeMode;
   String repoOwner;
   String repoName;
   String repoBranch;
@@ -273,6 +283,7 @@ class DownloadPrefs {
     this.maxRetries = 3,
     this.proxyUrl = "",
     this.defaultSearchEngine = SearchEngineId.youtube,
+    this.themeMode = "system",
     this.repoOwner = "Almuarif17",
     this.repoName = "ChronicTube",
     this.repoBranch = "main",
@@ -298,6 +309,7 @@ class DownloadPrefs {
         "maxRetries": maxRetries,
         "proxyUrl": proxyUrl,
         "defaultSearchEngine": defaultSearchEngine.name,
+        "themeMode": themeMode,
         "repoOwner": repoOwner,
         "repoName": repoName,
         "repoBranch": repoBranch,
@@ -326,6 +338,9 @@ class DownloadPrefs {
           (e) => e.name == json["defaultSearchEngine"],
           orElse: () => SearchEngineId.youtube,
         ),
+        themeMode: ["system", "light", "dark"].contains(json["themeMode"])
+            ? json["themeMode"] as String
+            : "system",
         repoOwner: json["repoOwner"] as String? ?? "Almuarif17",
         repoName: json["repoName"] as String? ?? "ChronicTube",
         repoBranch: json["repoBranch"] as String? ?? "main",

@@ -108,61 +108,102 @@ const List<LookPack> kBuiltInLookPacks = [
     accent: Color(0xFF0284C7),
     cornerRadius: 6,
   ),
+  LookPack(
+    id: "solar-amber",
+    name: "Solar Amber",
+    tagline: "Warm amber accent for a bright, high-contrast workspace",
+    canvasBg: Color(0xFF11100B),
+    surface: Color(0xFF1A1710),
+    surfaceAlt: Color(0xFF242015),
+    border: Color(0xFF3A3322),
+    accent: Color(0xFFD97706),
+    cornerRadius: 14,
+  ),
 ];
 
-ThemeData buildChronicTubeTheme(LookPack pack) {
+ThemeData buildChronicTubeTheme(
+  LookPack pack, {
+  Brightness brightness = Brightness.dark,
+}) {
+  final isLight = brightness == Brightness.light;
+  final canvas = isLight ? const Color(0xFFF7F8FC) : pack.canvasBg;
+  final surface = isLight ? Colors.white : pack.surface;
+  final surfaceAlt = isLight ? const Color(0xFFFFF8EF) : pack.surfaceAlt;
+  final border = isLight ? const Color(0xFFE3E7EF) : pack.border;
+  final onSurface = isLight ? const Color(0xFF182230) : const Color(0xFFF1F5F9);
+  final onSurfaceVariant =
+      isLight ? const Color(0xFF596579) : const Color(0xFFADB7C7);
+  final onAccent = pack.accent.computeLuminance() > 0.45
+      ? const Color(0xFF1F2937)
+      : Colors.white;
+
   return ThemeData(
     useMaterial3: true,
-    brightness: Brightness.dark,
-    scaffoldBackgroundColor: pack.canvasBg,
-    colorScheme: ColorScheme.dark(
-      surface: pack.surface,
+    brightness: brightness,
+    scaffoldBackgroundColor: canvas,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: pack.accent,
+      brightness: brightness,
+    ).copyWith(
+      surface: surface,
       primary: pack.accent,
       secondary: pack.accent,
-      outline: pack.border,
-      onSurface: const Color(0xFFF1F5F9),
-      onPrimary: Colors.white,
+      outline: border,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+      onPrimary: onAccent,
     ),
     cardTheme: CardTheme(
-      color: pack.surface,
+      color: surface,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(pack.cornerRadius),
-        side: BorderSide(color: pack.border),
+        side: BorderSide(color: border),
       ),
     ),
-    dividerColor: pack.border,
+    dividerColor: border,
     appBarTheme: AppBarTheme(
-      backgroundColor: pack.canvasBg,
+      backgroundColor: canvas,
+      foregroundColor: onSurface,
       elevation: 0,
       scrolledUnderElevation: 0,
       centerTitle: false,
-      titleTextStyle: const TextStyle(
-        color: Color(0xFFF1F5F9),
+      titleTextStyle: TextStyle(
+        color: onSurface,
         fontSize: 18,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: pack.surface,
-      indicatorColor: pack.accent.withOpacity(0.18),
+      backgroundColor: surface,
+      indicatorColor: pack.accent.withOpacity(isLight ? 0.14 : 0.2),
       elevation: 0,
     ),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: surface,
+      contentTextStyle: TextStyle(color: onSurface),
+      behavior: SnackBarBehavior.floating,
+    ),
+    textTheme: ThemeData(brightness: brightness).textTheme.apply(
+          bodyColor: onSurface,
+          displayColor: onSurface,
+        ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: pack.surfaceAlt,
+      fillColor: surfaceAlt,
+      hintStyle: TextStyle(color: onSurfaceVariant),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(pack.cornerRadius),
-        borderSide: BorderSide(color: pack.border),
+        borderSide: BorderSide(color: border),
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(pack.cornerRadius),
-        borderSide: BorderSide(color: pack.border),
+        borderSide: BorderSide(color: border),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(pack.cornerRadius),
-        borderSide: BorderSide(color: pack.accent),
+        borderSide: BorderSide(color: pack.accent, width: 1.5),
       ),
     ),
   );

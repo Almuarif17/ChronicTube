@@ -52,7 +52,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           SnackBar(
             content: Text(snack),
             behavior: SnackBarBehavior.floating,
-            backgroundColor: controller.activeLookPack.surfaceAlt,
+            backgroundColor: Theme.of(context).colorScheme.surface,
           ),
         );
       });
@@ -145,8 +145,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
-          border:
-              Border(top: BorderSide(color: controller.activeLookPack.border)),
+          border: Border(
+            top: BorderSide(color: Theme.of(context).colorScheme.outline),
+          ),
         ),
         child: NavigationBar(
           selectedIndex: controller.currentTabIndex,

@@ -26,6 +26,7 @@ class EngineBridge {
       MethodChannel("com.almuarif17.chronictube/share_intent");
 
   Stream<EngineProgressEvent>? _eventStream;
+  String? _activeInfoRequestId;
 
   Stream<EngineProgressEvent> get progressStream {
     _eventStream ??= _events.receiveBroadcastStream().map((raw) {
@@ -86,22 +87,44 @@ class EngineBridge {
     };
   }
 
-  Future<MetadataCacheEntry> getInfo(String url,
-      {bool impersonate = true}) async {
+  Future<MetadataCacheEntry> getInfo(
+    String url, {
+    bool impersonate = true,
+    Duration timeout = const Duration(seconds: 45),
+  }) async {
     if (!FeatureFlags.socialEngine) {
-      throw UnsupportedError("Social extraction is disabled in Store Build.");
+      throw UnsupportedError("Social extraction is disabled in this build.");
     }
-    final map = await _method.invokeMethod<Map<dynamic, dynamic>>(
-      "getInfo",
-      {"url": url, "impersonate": impersonate},
-    );
+    final requestId = "inspect-${DateTime.now().microsecondsSinceEpoch}";
+    _activeInfoRequestId = requestId;
+    Map<dynamic, dynamic>? map;
+    try {
+      map = await _method.invokeMethod<Map<dynamic, dynamic>>(
+        "getInfo",
+        {"url": url, "impersonate": impersonate, "requestId": requestId},
+      ).timeout(timeout);
+    } on TimeoutException {
+      await _cancelInfoRequest(requestId);
+      throw TimeoutException(
+        "The source did not return media details in ${timeout.inSeconds} seconds.",
+      );
+    } finally {
+      if (_activeInfoRequestId == requestId) _activeInfoRequestId = null;
+    }
     if (map == null) {
-      throw StateError("Empty metadata response from native engine.");
+      throw StateError("The extractor returned no metadata.");
     }
     final formatsRaw = (map["formats"] as List<dynamic>? ?? []);
     final formats = formatsRaw
-        .map((e) => FormatOption.fromMap(e as Map<dynamic, dynamic>))
+        .whereType<Map<dynamic, dynamic>>()
+        .map(FormatOption.fromMap)
         .toList();
+    if (formats.isEmpty) {
+      throw PlatformException(
+        code: "NO_FORMATS",
+        message: "The extractor found no downloadable audio or video formats.",
+      );
+    }
 
     return MetadataCacheEntry(
       videoId: map["id"]?.toString() ?? url.hashCode.toString(),
@@ -111,19 +134,27 @@ class EngineBridge {
       platform: map["extractor"]?.toString() ?? "Web Media",
       title: map["title"]?.toString() ?? "Media Clip",
       thumbnail: map["thumbnail"]?.toString(),
-      totalBytes: formats.isNotEmpty ? formats.first.filesizeBytes : 0,
+      totalBytes: formats.first.filesizeBytes,
       acceptRanges: false,
-      formats: formats.isNotEmpty
-          ? formats
-          : const [
-              FormatOption(
-                  id: "best[ext=mp4]/best",
-                  label: "Best MP4",
-                  ext: "mp4",
-                  resolution: "auto")
-            ],
+      formats: formats,
       fetchedAt: DateTime.now(),
     );
+  }
+
+  Future<void> cancelActiveInfo() async {
+    final requestId = _activeInfoRequestId;
+    if (requestId != null) await _cancelInfoRequest(requestId);
+  }
+
+  Future<void> _cancelInfoRequest(String requestId) async {
+    if (_activeInfoRequestId == requestId) _activeInfoRequestId = null;
+    try {
+      await _method.invokeMethod<bool>("cancel", {"taskId": requestId});
+    } on PlatformException {
+      // A completed/failed probe may already have been removed by yt-dlp.
+    } on MissingPluginException {
+      // The current platform has no native extractor bridge.
+    }
   }
 
   Future<void> download({

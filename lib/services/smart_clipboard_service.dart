@@ -57,7 +57,11 @@ class SmartClipboardService {
     if (cached != null && !cached.isExpired) return cached;
 
     final sourceType = classifySource(rawUrl);
-    if (sourceType == SourceType.social && FeatureFlags.socialEngine) {
+    if (sourceType == SourceType.social) {
+      if (!FeatureFlags.socialEngine) {
+        throw UnsupportedError(
+            "Social media inspection is disabled in this build.");
+      }
       final entry = await _bridge.getInfo(rawUrl, impersonate: impersonate);
       _cache[rawUrl] = entry;
       return entry;
@@ -111,6 +115,8 @@ class SmartClipboardService {
     _cache[rawUrl] = entry;
     return entry;
   }
+
+  Future<void> cancelActiveInspection() => _bridge.cancelActiveInfo();
 
   void clearCache() => _cache.clear();
 }

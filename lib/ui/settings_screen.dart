@@ -255,14 +255,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: prefs.defaultSearchEngine,
                     underline: const SizedBox.shrink(),
                     onChanged: (v) {
-                      if (v != null)
+                      if (v != null) {
                         controller
                             .updatePrefs((p) => p.defaultSearchEngine = v);
+                      }
                     },
                     items: SearchEngineId.values
                         .map((e) => DropdownMenuItem(
                             value: e, child: Text(e.name.toUpperCase())))
                         .toList(),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  title: const Text("Appearance"),
+                  subtitle: const Text("Choose light, dark, or follow device"),
+                  trailing: DropdownButton<String>(
+                    value: prefs.themeMode,
+                    underline: const SizedBox.shrink(),
+                    onChanged: (value) {
+                      if (value != null) {
+                        controller.updatePrefs((p) => p.themeMode = value);
+                      }
+                    },
+                    items: const [
+                      DropdownMenuItem(value: "system", child: Text("System")),
+                      DropdownMenuItem(value: "light", child: Text("Light")),
+                      DropdownMenuItem(value: "dark", child: Text("Dark")),
+                    ],
                   ),
                 ),
                 const Divider(height: 1),
@@ -289,8 +309,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: prefs.defaultQuality,
                     underline: const SizedBox.shrink(),
                     onChanged: (v) {
-                      if (v != null)
+                      if (v != null) {
                         controller.updatePrefs((p) => p.defaultQuality = v);
+                      }
                     },
                     items: const [
                       "2160p",
@@ -311,8 +332,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: prefs.defaultContainer,
                     underline: const SizedBox.shrink(),
                     onChanged: (v) {
-                      if (v != null)
+                      if (v != null) {
                         controller.updatePrefs((p) => p.defaultContainer = v);
+                      }
                     },
                     items: const ["mp4", "mkv", "webm", "mp3", "m4a"]
                         .map((c) => DropdownMenuItem(

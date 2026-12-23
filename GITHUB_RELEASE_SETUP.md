@@ -1,53 +1,43 @@
 # ChronicTube — GitHub Releases and In-App Update Handoff
 
-## Current state
+## Verified state
 
-The update path is already implemented in the app; this is not a blank template. The app defaults to the public repository `Almuarif17/ChronicTube`, checks for the latest stable GitHub Release on launch and resume (at most once every six hours), and can display the available-update prompt. It downloads the ARM64 APK from the release, validates the asset URL, size and SHA-256, then Android-side code checks the package name, increasing versionCode and signing certificate before opening Android's installer.
+- Repository: `Almuarif17/ChronicTube`.
+- Tagged source: `v2.2.1` at `c900926`, `pubspec.yaml` version `2.2.1+3` (Android versionCode 3).
+- The v2.2.1 Actions run failed during **Build signed ARM64 APK**. No APK/manifest/checksum assets were published by that failed workflow. The tag must not be moved or recreated.
+- The public v2.2.0 APK is signed with a certificate that differs from the supplied bootstrap APK. It is not a valid in-place update for that bootstrap. Keep v2.2.0 immutable and use the persistent certificate for every future APK.
+- The private signing bundle in the local secure workspace was validated without printing its values. It decodes to the expected PKCS#12 file, its store password and alias open the expected certificate, and a local ARM64 release build completed with the expected bootstrap signer. This proves the **local bundle/build path**, not that GitHub's four stored secrets currently match it.
+- No end-to-end Android install/update has been tested; no Android device/emulator was attached in the test environment.
 
-Android requires user approval. On the first in-app update, the user may also need to allow ChronicTube to install unknown apps in Android settings. No silent install is attempted.
+## Signing material: handle privately
 
-**Not yet confirmed:** GitHub secrets have not been entered in the repository, a tagged GitHub Release has not yet been published by Actions, and the full in-app download/install flow has not been device-tested.
+The four Repository Actions secrets must be entered from the private local bundle at `/home/user/ChronicTube-private-signing/GITHUB_ACTIONS_SECRETS.txt`:
 
-## One-time repository setup
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
 
-Target repository: **`Almuarif17/ChronicTube`**. The release workflow contains a guard that skips other repositories. The repository must be public because the app calls the unauthenticated GitHub Releases API; private releases cannot be fetched by this app as currently implemented.
+Do not paste any value into chat, an issue, email, Drive, or source control. Do not replace the persistent keystore with a newly generated key. Standard line wrapping in Base64 is ordinarily accepted by GNU `base64 --decode`; more important checks are whether decoding succeeds, the PKCS#12 opens with the store password, the alias is present, and its certificate fingerprint matches the bootstrap.
 
-1. Replace the repository's current web-app working tree with the complete Flutter project at the repository root, including `.github/workflows/release-android.yml`. Keep the old web app backed up if needed; do not merge or release its `arena/...` React/Vite branch.
-2. Enable GitHub Actions for the repository. In **Settings → Actions → General**, allow Actions and ensure the workflow is allowed to create releases/write repository contents. The workflow declares `contents: write` permission.
-3. In **Settings → Secrets and variables → Actions → New repository secret**, add these four exact repository secret names:
-   - `ANDROID_KEYSTORE_BASE64`
-   - `ANDROID_KEYSTORE_PASSWORD`
-   - `ANDROID_KEY_ALIAS`
-   - `ANDROID_KEY_PASSWORD`
-4. Get the values only from the private setup bundle at `/home/user/ChronicTube-private-signing/GITHUB_ACTIONS_SECRETS.txt`. Enter them directly into the GitHub secret form. Do not commit the bundle, upload it to Drive, send it by email/chat, or paste it into an issue. Keep `/home/user/ChronicTube-private-signing/ChronicTube-release.p12` backed up offline and private; all future APKs must use this same key to update the installed app in place.
-5. Push a version tag matching `pubspec.yaml`. The current bootstrap is `version: 2.2.0+2`, so the matching initial release tag is `v2.2.0`. The workflow checks that the tag's version equals the pubspec semantic version and that a numeric build number exists.
+The improved release workflow now performs a keystore/password/alias/fingerprint preflight before Gradle. It also refuses to publish unless the resulting APK signer matches the expected bootstrap certificate. Do not publish a build that lacks these checks.
 
-## First publication and each future release
+## Release process
 
-The current bootstrap is already version **2.2.0 / versionCode 2**. Publishing `v2.2.0` creates the public release endpoint the app will check, but it is not an update for an already-installed 2.2.0 app. For the next actual update, first increase both values in `pubspec.yaml` (example only: `version: 2.2.1+3`), commit and push that change, then push the matching tag `v2.2.1`:
-
-```bash
-git tag v2.2.1
-git push origin v2.2.1
-```
-
-Use a new, higher integer build number for every release. Do not reuse a tag, lower the versionCode, mark the stable release as a prerelease/draft, or switch the package ID/signing key.
+1. Commit the signing-workflow safeguards and tests to the default branch, without including any signing material.
+2. Keep the existing `v2.2.1` tag immutable. Because its tagged workflow source predates the local safeguards, release the next build from a new monotonically higher version/tag after the changes are committed (for example, `2.2.2+4` / `v2.2.2`).
+3. In GitHub Repository Settings → **Secrets and variables → Actions**, ensure all four secret values are freshly entered from the private bundle. Never expose the values to a collaborator or agent.
+4. Push the code commit, then push its matching new `v*` tag. Watch the release workflow in Actions. The new preflight should either confirm the PKCS#12 store/alias and bootstrap fingerprint, or fail before Gradle with a clear error. Do not repeatedly rerun an unchanged failure.
+5. Before installation, verify the APK package is `com.almuarif17.chronictube`, version/versionCode are increasing, the APK signature is valid, and signer SHA-256 matches the bootstrap. The release workflow now automates these checks and refuses publication on mismatch.
+6. Confirm the release contains all three assets: `ChronicTube-<version>-arm64-v8a.apk`, `release.json`, and `SHA256SUMS.txt`.
+7. Only then install over the bootstrap on an Android device and confirm Android accepts the update without uninstalling. The user must approve Android's installer prompt; silent installation is not attempted.
 
 ## What the release workflow does
 
-`.github/workflows/release-android.yml` runs on `v*` tags. It checks out the tagged source, installs Java 17 and Flutter 3.24.5, resolves packages, runs Flutter analysis and tests, loads the signing keystore from Actions secrets, validates version/tag consistency, builds the signed **ARM64** release APK with the social engine enabled, verifies the APK signature, and publishes the APK plus `release.json` and `SHA256SUMS.txt` to GitHub Releases.
+`.github/workflows/release-android.yml` runs on `v*` tags. It checks out the tagged source, installs Java 17 and Flutter 3.24.5, runs analysis/tests, decodes the private keystore, validates the PKCS#12 store password and alias, confirms the private key is recoverable, checks the bootstrap certificate fingerprint, validates tag/version consistency, and builds a signed ARM64 APK. It then verifies the built APK's signer against the same fingerprint before generating the checksum/manifest or publishing. Existing release tags can be safely updated with the newly built assets rather than failing just because a release entry already exists.
 
-The app requires the `release.json` asset with package `com.almuarif17.chronictube`, version, higher versionCode, tag, ARM64 APK name/URL and SHA-256. The workflow generates this manifest and checksum; do not rename or remove them or hand-edit the APK URL. A stable release should show all three assets: `ChronicTube-<version>-arm64-v8a.apk`, `release.json`, and `SHA256SUMS.txt`.
+The release manifest must keep package `com.almuarif17.chronictube`, the matching version/versionCode, tag, ARM64 APK name/URL, and SHA-256. The app-side updater checks the release metadata and requires the APK package, higher versionCode, and expected signing certificate before opening Android's installer.
 
-## GitHub operator checklist
+## Separate download-test status
 
-- [ ] Public repository is exactly `Almuarif17/ChronicTube`.
-- [ ] `.github/workflows/release-android.yml` is on the default branch.
-- [ ] Actions enabled; all four signing secrets entered directly from the private bundle.
-- [ ] `v2.2.0` initial release workflow completes successfully and publishes the three assets.
-- [ ] For an actual update test, bump pubspec to a higher semantic version and build number, push the matching `v*` tag, and confirm a stable Release is published.
-- [ ] On a device with the signed bootstrap installed, enable update checks in ChronicTube Settings; check for the newer release, approve Android's installer prompt, and confirm the app reports the new version.
-
-## Short note
-
-The app-side updater gateway is already wired: stable GitHub Release discovery, automatic prompt, APK download, SHA-256 verification, package/version/signature checks, and Android installer handoff. The remaining setup is to add the four GitHub Actions secrets, publish the initial `v2.2.0` stable Release, and then publish a higher version/tag to exercise the update path. Keep the signing key private and unchanged; Android still requires install confirmation.
+The repository test fixture `test/multi_threaded_downloader_integration_test.dart` exercises valid parallel byte ranges, ignored-Range fallback, malformed `Content-Range` fallback, transient 503 retry, partial-chunk resume, and a small single-stream download against a local HTTP fixture. The current complete Flutter test suite passes. Public-site metadata probes are not equivalent to actual Android downloads and do not establish support for protected, inaccessible, or unverified media sources.

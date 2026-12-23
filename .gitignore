@@ -8,5 +8,8 @@ android/local.properties
 android/app/build/
 *.jks
 *.keystore
+*.p12
+*.pfx
 key.properties
 .env
+GITHUB_ACTIONS_SECRETS.txt

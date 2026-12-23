@@ -23,7 +23,9 @@ class ChronicTubeApp extends StatelessWidget {
     return MaterialApp(
       title: "ChronicTube",
       debugShowCheckedModeBanner: false,
-      theme: controller.themeData,
+      theme: controller.themeFor(Brightness.light),
+      darkTheme: controller.themeFor(Brightness.dark),
+      themeMode: controller.materialThemeMode,
       home: const AppShell(),
     );
   }
