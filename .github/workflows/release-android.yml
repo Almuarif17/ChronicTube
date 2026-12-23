@@ -56,6 +56,41 @@ jobs:
           chmod 600 "$RUNNER_TEMP/ct-signing/release.keystore"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/ct-signing/release.keystore" >> "$GITHUB_ENV"
 
+      - name: Preflight signing diagnostics
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          EXPECTED_CERT_SHA256: "EC:5D:8D:DD:03:CC:1F:17:6C:07:D7:95:13:35:8B:2E:43:A5:35:08:F1:2E:EE:01:3C:EC:F4:EC:3A:FC:19:0E"
+        run: |
+          set -euo pipefail
+          KS="$ANDROID_KEYSTORE_PATH"
+          echo "== Preflight: keystore file =="
+          test -s "$KS" || { echo "PREFLIGHT FAIL: keystore file is empty or missing"; exit 1; }
+          echo "keystore size: $(stat -c%s "$KS") bytes"
+          echo "== Preflight: store password + list entries =="
+          if ! keytool -list -keystore "$KS" -storetype PKCS12 -storepass "$STORE_PASSWORD" > /tmp/ks-list.txt 2>&1; then
+            echo "PREFLIGHT FAIL: cannot list keystore (store password wrong or keystore corrupt)"
+            cat /tmp/ks-list.txt
+            exit 1
+          fi
+          cat /tmp/ks-list.txt
+          echo "== Preflight: alias exists =="
+          if ! grep -qF "$KEY_ALIAS" /tmp/ks-list.txt; then
+            echo "PREFLIGHT FAIL: alias not found in keystore (check ANDROID_KEY_ALIAS)"
+            exit 1
+          fi
+          echo "alias present in keystore"
+          echo "== Preflight: certificate fingerprint =="
+          FP=$(keytool -list -v -keystore "$KS" -storetype PKCS12 -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null | grep -i "SHA256" | head -n1 | sed 's/.*SHA256: //I' | tr -d ' \r')
+          echo "certificate SHA-256: $FP"
+          if [ "$FP" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "PREFLIGHT FAIL: certificate fingerprint mismatch"
+            echo "  expected (bootstrap key): $EXPECTED_CERT_SHA256"
+            echo "  actual:                     $FP"
+            exit 1
+          fi
+          echo "PREFLIGHT PASS: keystore, alias and certificate are valid and match the bootstrap key"
+
       - name: Validate semantic version and monotonic build number
         shell: bash
         run: |
