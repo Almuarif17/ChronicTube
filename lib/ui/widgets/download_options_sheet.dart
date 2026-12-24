@@ -35,6 +35,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
   @override
   Widget build(BuildContext context) {
     final pack = widget.pack;
+    final scheme = Theme.of(context).colorScheme;
     final entry = widget.entry;
     final canChunk = entry.sourceType == SourceType.direct &&
         entry.acceptRanges &&
@@ -42,9 +43,10 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
 
     return Container(
       decoration: BoxDecoration(
-        color: pack.surface,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(pack.cornerRadius + 6)),
-        border: Border(top: BorderSide(color: pack.border)),
+        color: scheme.surface,
+        borderRadius:
+            BorderRadius.vertical(top: Radius.circular(pack.cornerRadius + 6)),
+        border: Border(top: BorderSide(color: scheme.outline)),
       ),
       padding: EdgeInsets.only(
         left: 20,
@@ -61,7 +63,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: pack.border,
+                color: scheme.outlineVariant,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -72,25 +74,27 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: pack.surfaceAlt,
+                  color: scheme.surfaceContainerHighest,
                   borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: pack.border),
+                  border: Border.all(color: scheme.outline),
                 ),
                 child: Text(
                   entry.platform.toUpperCase(),
-                  style: const TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    color: Color(0xFF94A3B8),
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: scheme.onSurfaceVariant,
+                      ),
                 ),
               ),
               const SizedBox(width: 8),
               if (entry.totalBytes > 0)
                 Text(
                   ChunkPlanner.formatBytes(entry.totalBytes),
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               const Spacer(),
               IconButton(
@@ -112,12 +116,18 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
             entry.canonicalUrl,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             "Select format",
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
           ),
           const SizedBox(height: 8),
           ConstrainedBox(
@@ -133,28 +143,40 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                   borderRadius: BorderRadius.circular(pack.cornerRadius),
                   onTap: () => setState(() => _selectedFormat = f),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
-                      color: active ? pack.accent.withOpacity(0.14) : pack.surfaceAlt,
+                      color: active
+                          ? pack.accent.withOpacity(0.14)
+                          : scheme.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(pack.cornerRadius),
-                      border: Border.all(color: active ? pack.accent : pack.border),
+                      border: Border.all(
+                          color: active ? pack.accent : scheme.outline),
                     ),
                     child: Row(
                       children: [
                         Icon(
-                          active ? Icons.radio_button_checked : Icons.radio_button_off,
+                          active
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
                           size: 18,
-                          color: active ? pack.accent : const Color(0xFF64748B),
+                          color: active ? pack.accent : scheme.onSurfaceVariant,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(f.label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                              Text(f.label,
+                                  style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500)),
                               Text(
                                 "${f.ext.toUpperCase()} • ${f.resolution}",
-                                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: scheme.onSurfaceVariant),
                               ),
                             ],
                           ),
@@ -162,7 +184,10 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                         if (f.filesizeBytes > 0)
                           Text(
                             ChunkPlanner.formatBytes(f.filesizeBytes),
-                            style: const TextStyle(fontSize: 12, color: Color(0xFFCBD5E1)),
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: scheme.onSurface),
                           ),
                       ],
                     ),
@@ -176,13 +201,19 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
+                Text(
                   "Parallel chunks",
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFFCBD5E1)),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: scheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
                 ),
                 Text(
                   "${_threads}x threads",
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: scheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -201,7 +232,7 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: pack.accent,
-                foregroundColor: Colors.white,
+                foregroundColor: scheme.onPrimary,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(pack.cornerRadius),
@@ -212,7 +243,8 @@ class _DownloadOptionsSheetState extends State<DownloadOptionsSheet> {
                 Navigator.of(context).pop();
               },
               icon: const Icon(Icons.download_rounded, size: 18),
-              label: const Text("Start Download", style: TextStyle(fontWeight: FontWeight.w600)),
+              label: const Text("Start Download",
+                  style: TextStyle(fontWeight: FontWeight.w600)),
             ),
           ),
         ],

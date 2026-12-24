@@ -1,5 +1,6 @@
 import "dart:async";
 import "package:flutter/material.dart";
+import "package:flutter/services.dart";
 import "../core/feature_flags.dart";
 import "../core/storage_service.dart";
 import "../core/theme_packs.dart";
@@ -52,7 +53,11 @@ class AppController extends ChangeNotifier {
   bool vaultDecoyMode = false;
   String? lastClipboardUrl;
   bool inspectingUrl = false;
+  String? inspectionStatus;
+  String? inspectionError;
+  String? inspectionUrl;
   MetadataCacheEntry? pendingSheetEntry;
+  int _inspectionGeneration = 0;
   int currentTabIndex = 0;
 
   bool organizingMedia = false;
@@ -127,7 +132,18 @@ class AppController extends ChangeNotifier {
         orElse: () => kBuiltInLookPacks.first,
       );
 
-  ThemeData get themeData => buildChronicTubeTheme(activeLookPack);
+  ThemeMode get materialThemeMode => switch (prefs.themeMode) {
+        "light" => ThemeMode.light,
+        "dark" => ThemeMode.dark,
+        _ => ThemeMode.system,
+      };
+
+  ThemeData themeFor(Brightness brightness) =>
+      buildChronicTubeTheme(activeLookPack, brightness: brightness);
+
+  ThemeData get themeData => themeFor(
+        prefs.themeMode == "light" ? Brightness.light : Brightness.dark,
+      );
 
   void setTab(int index) {
     currentTabIndex = index;
@@ -144,6 +160,8 @@ class AppController extends ChangeNotifier {
     snackMessage = msg;
     notifyListeners();
   }
+
+  void showMessage(String message) => _toast(message);
 
   // --- Personalization & Look Packs ---
   Future<void> selectLookPack(String packId) async {
@@ -228,28 +246,80 @@ class AppController extends ChangeNotifier {
       _toast("Paste a valid http:// or https:// media link.");
       return;
     }
-    if (inspectingUrl) return;
-
+    final generation = ++_inspectionGeneration;
+    if (inspectingUrl) {
+      await clipboardService.cancelActiveInspection();
+    }
     inspectingUrl = true;
     pendingSheetEntry = null;
-    _toast("Checking link…");
+    inspectionError = null;
+    inspectionUrl = url;
+    inspectionStatus = "Identifying source and checking available media…";
+    snackMessage = null;
     notifyListeners();
     try {
       final entry = await clipboardService
           .inspectUrl(url, impersonate: prefs.browserImpersonation)
-          .timeout(const Duration(seconds: 90));
+          .timeout(const Duration(seconds: 52));
+      if (generation != _inspectionGeneration) return;
       pendingSheetEntry = entry;
+      inspectionStatus = null;
       snackMessage = null;
     } catch (e) {
-      _toast("Could not inspect link: $e");
+      if (generation != _inspectionGeneration) return;
+      inspectionStatus = null;
+      inspectionError = _inspectionErrorMessage(e);
+      _toast(inspectionError!);
     } finally {
-      inspectingUrl = false;
-      notifyListeners();
+      if (generation == _inspectionGeneration) {
+        inspectingUrl = false;
+        notifyListeners();
+      }
     }
+  }
+
+  String _inspectionErrorMessage(Object error) {
+    if (error is TimeoutException) {
+      return "Inspection timed out. The source may be slow, login-protected, or blocking requests. Try opening it in the browser.";
+    }
+    if (error is PlatformException) {
+      final code = error.code.toUpperCase();
+      final detail = error.message?.trim();
+      final suffix =
+          detail == null || detail.isEmpty ? "" : " Details: $detail";
+      switch (code) {
+        case "AUTH_REQUIRED":
+          return "This source requires sign-in. Open it in a browser where you are signed in; ChronicTube will not bypass login.$suffix";
+        case "ACCESS_BLOCKED":
+        case "FORBIDDEN":
+          return "The source is blocking automated inspection. No access controls were bypassed.$suffix";
+        case "GEO_BLOCKED":
+          return "This media is not available from the current region.$suffix";
+        case "PRIVATE":
+          return "This media is private, removed, or unavailable to this source.$suffix";
+        case "NO_FORMATS":
+          return "The page was reached, but no downloadable audio or video formats were exposed.$suffix";
+        case "EXTRACTOR_OUTDATED":
+          return "The site's extractor may be outdated. Update the engine and try again.$suffix";
+        case "UNSUPPORTED":
+          return "This link is not supported for media inspection. You can still open it in the browser.$suffix";
+        default:
+          return "Could not inspect this source. Check the link or open it in the browser.$suffix";
+      }
+    }
+    if (error is UnsupportedError) {
+      return "Media inspection is disabled in this build; you can still open the link in the browser.";
+    }
+    return "Could not inspect this source. Check the link or open it in the browser.";
   }
 
   void clearPendingSheet() {
     pendingSheetEntry = null;
+    notifyListeners();
+  }
+
+  void clearInspectionError() {
+    inspectionError = null;
     notifyListeners();
   }
 

@@ -76,13 +76,16 @@ class EngineBridgeHandler(private val context: Context) :
 
             "getInfo" -> {
                 val url = call.argument<String>("url")
+                val requestId = call.argument<String>("requestId")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "probe-${System.currentTimeMillis()}"
                 val impersonate = call.argument<Boolean>("impersonate") ?: true
                 if (url.isNullOrBlank()) {
                     result.error("INVALID_URL", "URL cannot be empty.", null)
                     return
                 }
                 scope.launch {
-                    fetchInfoWithFallback(url, impersonate, result)
+                    fetchInfoWithFallback(url, impersonate, requestId, result)
                 }
             }
 
@@ -132,27 +135,32 @@ class EngineBridgeHandler(private val context: Context) :
     private fun fetchInfoWithFallback(
         url: String,
         impersonate: Boolean,
+        requestId: String,
         result: MethodChannel.Result
     ) {
         try {
             ChronicTubeApp.awaitEngineReady()
-            val json = executeDumpJson(url, useImpersonation = false)
+            val json = executeDumpJson(url, useImpersonation = false, requestId = requestId)
             mainHandler.post { result.success(json) }
         } catch (firstErr: Throwable) {
             val code = mapErrorCode(firstErr.message.orEmpty())
             if (code == "EXTRACTOR_OUTDATED") {
                 try {
                     YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel._STABLE)
-                    val retryJson = executeDumpJson(url, useImpersonation = impersonate)
+                    val retryJson = executeDumpJson(url, useImpersonation = impersonate, requestId = requestId)
                     mainHandler.post { result.success(retryJson) }
                     return
-                } catch (_: Throwable) {
-                    // Fall through to mapped error
+                } catch (retryErr: Throwable) {
+                    val retryCode = mapErrorCode(retryErr.message.orEmpty())
+                    mainHandler.post {
+                        result.error(retryCode, retryErr.message ?: "The site's extractor needs an update.", null)
+                    }
+                    return
                 }
             }
             if (code == "FORBIDDEN" && impersonate) {
                 try {
-                    val retryJson = executeDumpJson(url, useImpersonation = true)
+                    val retryJson = executeDumpJson(url, useImpersonation = true, requestId = requestId)
                     mainHandler.post { result.success(retryJson) }
                     return
                 } catch (secondErr: Throwable) {
@@ -165,7 +173,11 @@ class EngineBridgeHandler(private val context: Context) :
         }
     }
 
-    private fun executeDumpJson(url: String, useImpersonation: Boolean): Map<String, Any?> {
+    private fun executeDumpJson(
+        url: String,
+        useImpersonation: Boolean,
+        requestId: String
+    ): Map<String, Any?> {
         val req = YoutubeDLRequest(url)
         req.addOption("--dump-single-json")
         req.addOption("--no-warnings")
@@ -173,31 +185,48 @@ class EngineBridgeHandler(private val context: Context) :
         if (useImpersonation) {
             req.addOption("--impersonate", "chrome")
         }
-        val response = YoutubeDL.getInstance().execute(req, "probe-${System.currentTimeMillis()}")
+        val response = YoutubeDL.getInstance().execute(req, requestId)
         val root = JSONObject(response.out)
         val formatsArr = root.optJSONArray("formats") ?: JSONArray()
         val formatsList = mutableListOf<Map<String, Any?>>()
         for (i in 0 until formatsArr.length()) {
             val f = formatsArr.optJSONObject(i) ?: continue
-            val ext = f.optString("ext", "mp4")
+            val ext = f.optString("ext", "").ifBlank { "media" }
             val formatId = f.optString("format_id", "")
             val resolution = f.optString("resolution", f.optString("format_note", "auto"))
+            val videoCodec = f.optString("vcodec", "none")
+            val audioCodec = f.optString("acodec", "none")
+            val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
+            val hasAudio = audioCodec.isNotBlank() && audioCodec != "none"
+            if (formatId.isBlank() || (!hasVideo && !hasAudio)) continue
+
+            val mediaKind = when {
+                hasVideo && hasAudio -> "video+audio"
+                hasVideo -> "video"
+                else -> "audio"
+            }
             val fileSize = if (f.has("filesize") && !f.isNull("filesize")) {
                 f.optLong("filesize", 0L)
             } else {
                 f.optLong("filesize_approx", 0L)
+            }.coerceAtLeast(0L)
+            val mediaLabel = when (mediaKind) {
+                "audio" -> "Audio"
+                "video" -> "Video"
+                else -> "Video + Audio"
             }
-            if (formatId.isNotBlank()) {
-                formatsList.add(
-                    mapOf(
-                        "id" to formatId,
-                        "ext" to ext,
-                        "resolution" to resolution,
-                        "filesize" to fileSize,
-                        "label" to "${resolution.uppercase()} ${ext.uppercase()}"
-                    )
+            formatsList.add(
+                mapOf(
+                    "id" to formatId,
+                    "ext" to ext,
+                    "resolution" to resolution,
+                    "filesize" to fileSize,
+                    "mediaKind" to mediaKind,
+                    "videoCodec" to videoCodec,
+                    "audioCodec" to audioCodec,
+                    "label" to "$mediaLabel • ${resolution.uppercase()} ${ext.uppercase()}"
                 )
-            }
+            )
         }
         return mapOf(
             "id" to root.optString("id", url.hashCode().toString()),
@@ -206,7 +235,7 @@ class EngineBridgeHandler(private val context: Context) :
             "duration" to root.optInt("duration", 0),
             "extractor" to root.optString("extractor", "universal"),
             "webpageUrl" to root.optString("webpage_url", url),
-            "formats" to formatsList.takeLast(12).reversed()
+            "formats" to formatsList.takeLast(20).reversed()
         )
     }
 
@@ -273,6 +302,9 @@ class EngineBridgeHandler(private val context: Context) :
         val m = message.lowercase()
         return when {
             m.contains("unable to extract") || m.contains("rehydration") -> "EXTRACTOR_OUTDATED"
+            m.contains("login") || m.contains("sign in") || m.contains("authentication required") -> "AUTH_REQUIRED"
+            m.contains("ip address is blocked") || m.contains("blocked from accessing") || m.contains("rate limit") -> "ACCESS_BLOCKED"
+            m.contains("no video formats") || m.contains("no formats found") -> "NO_FORMATS"
             m.contains("http error 403") || m.contains("forbidden") -> "FORBIDDEN"
             m.contains("http error 451") || m.contains("geo") || m.contains("not available in your country") -> "GEO_BLOCKED"
             m.contains("private video") || m.contains("removed") || m.contains("unavailable") -> "PRIVATE"

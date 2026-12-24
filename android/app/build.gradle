@@ -19,6 +19,10 @@ def releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
 def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
 def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
 def hasReleaseSigning = [releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword].every { it != null && !it.isBlank() }
+def requireReleaseSigning = System.getenv("CHRONICTUBE_REQUIRE_RELEASE_SIGNING") == "true"
+if (requireReleaseSigning && !hasReleaseSigning) {
+    throw new GradleException("Release signing was required, but one or more signing properties are missing.")
+}
 
 android {
     namespace "com.almuarif17.chronictube"
@@ -64,6 +68,7 @@ android {
         if (hasReleaseSigning) {
             release {
                 storeFile file(releaseStorePath)
+                storeType "PKCS12"
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
