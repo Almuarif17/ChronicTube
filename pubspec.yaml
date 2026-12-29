@@ -1,7 +1,7 @@
 name: chronictube
 description: ChronicTube - Native Android Smart Media Downloader, Player, Vault & AI Organizer (Flutter + Kotlin + yt-dlp).
 publish_to: "none"
-version: 2.2.4+6
+version: 2.2.5+7
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
