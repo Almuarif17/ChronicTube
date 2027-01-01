@@ -221,7 +221,7 @@ jobs:
   delta:
     needs: release
     permissions: { contents: write }
-    uses: Almuarif17/delta-kit/.github/workflows/delta-publish.yml@v3
+    uses: Almuarif17/delta-kit/.github/workflows/delta-publish.yml@v4
     with:
       new_apk_path: build-input/chronictube-full.apk
       apk_artifact: ct-release-assets
